@@ -248,6 +248,129 @@ function renderOverview(tabsHtml){
   document.getElementById('q').oninput=e=>draw(e.target.value);
 }
 
+
+async function ensureAdminPdf(){
+  if(window.jspdf?.jsPDF)return window.jspdf.jsPDF;
+  await new Promise((ok,fail)=>{
+    const s=document.createElement('script');
+    s.src='https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js';
+    s.onload=ok;
+    s.onerror=()=>fail(new Error('Could not load PDF library. Check internet connection.'));
+    document.head.appendChild(s);
+  });
+  return window.jspdf.jsPDF;
+}
+function normZmPhone(v){let x=String(v||'').replace(/\D/g,'');if(x.startsWith('00'))x=x.slice(2);if(x.startsWith('0'))x='260'+x.slice(1);return x;}
+function adminGrade(isCBC,m){
+  const n=Number(m);
+  if(isCBC){const g=n>=70?1:n>=60?2:n>=50?3:n>=40?4:5;return{g,r:['','OUTSTANDING','ADVANCED','BASIC','SATISFACTORY','UNSATISFACTORY'][g]};}
+  const g=n>=75?1:n>=70?2:n>=65?3:n>=60?4:n>=55?5:n>=50?6:n>=45?7:n>=40?8:9;
+  return{g,r:g===1?'EXCELLENT':g===2?'VERY GOOD':g<=4?'GOOD':g<=6?'SATISFACTORY':g<=8?'FAIR':'FAIL'};
+}
+function drawAdminReportPage(doc,db,cls,assessment,subjects,p){
+  const W=doc.internal.pageSize.getWidth(),marks=db.marks||{},isCBC=cls.gradingSystem==='CBC';
+  const isPromo=String(cls.term||'').trim()==='Term 3'&&String(assessment.name||'').trim()==='End of Term Test';
+  doc.setFillColor(11,47,107);doc.rect(0,0,W,28,'F');
+  doc.setTextColor(255,255,255);doc.setFont('helvetica','bold');doc.setFontSize(15);
+  doc.text(String(cls.schoolName||'EduSend School'),14,12);
+  doc.setFont('helvetica','normal');doc.setFontSize(10);
+  doc.text(`${assessment.name||'Assessment'} • ${cls.term||''} ${cls.academicYear||''} • ${cls.name||'Class'}`,14,20);
+  doc.setTextColor(23,32,51);doc.setFont('helvetica','bold');doc.setFontSize(12);
+  doc.text(`Pupil: ${p.name||''}`,14,39);
+  doc.setFont('helvetica','normal');doc.setFontSize(10);
+  doc.text(`Sex: ${p.sex==='F'?'Female':p.sex==='M'?'Male':'—'}   |   Teacher: ${cls.teacherName||'—'}   |   Grading: ${isCBC?'CBC':'OBC'}`,14,46);
+  let y=56;
+  doc.setFillColor(238,244,255);doc.rect(14,y-6,W-28,9,'F');
+  doc.setFont('helvetica','bold');doc.setFontSize(9.5);doc.setTextColor(30,58,138);
+  doc.text('Subject',16,y);doc.text('Mark (%)',108,y);doc.text('Grade',132,y);doc.text('Remark',150,y);
+  y+=8;
+  let sum=0,entered=0,passed=0,checked=0;
+  doc.setFont('helvetica','normal');doc.setTextColor(23,32,51);
+  for(const s of subjects){
+    const raw=marks[`${assessment.id}:${p.id}:${s.id}`];
+    const absent=raw==='ABSENT';
+    const has=!absent&&raw!==null&&raw!==undefined&&raw!==''&&Number.isFinite(Number(raw));
+    if(absent||has)checked++;
+    let markTxt='—',gradeTxt='—',remTxt='PENDING';
+    if(absent){markTxt='ABSENT';remTxt='ABSENT / DID NOT WRITE';}
+    else if(has){const n=Number(raw);sum+=n;entered++;if(n>=40)passed++;const gr=adminGrade(isCBC,n);markTxt=String(n);gradeTxt=String(gr.g);remTxt=gr.r;}
+    doc.text(String(s.name||'').slice(0,40),16,y);
+    doc.text(markTxt,108,y);doc.text(gradeTxt,134,y);doc.text(remTxt,150,y);
+    doc.setDrawColor(219,228,239);doc.line(14,y+2.5,W-14,y+2.5);
+    y+=8;
+    if(y>240){doc.addPage();y=24;}
+  }
+  y+=4;
+  const avg=entered?(Math.round(sum/entered*10)/10):null;
+  const complete=subjects.length>0&&checked===subjects.length;
+  const status=!complete?'Incomplete':isPromo?(passed>=4?`PROCEED (${passed}/${subjects.length} passed)`:`REPEAT (${passed}/${subjects.length} passed)`):`${passed}/${subjects.length} subjects ≥40%`;
+  doc.setFillColor(244,247,251);doc.rect(14,y,W-28,16,'F');
+  doc.setFont('helvetica','bold');doc.setFontSize(10);doc.setTextColor(11,47,107);
+  doc.text(`Average: ${avg!==null?avg+'%':'—'}`,18,y+10);
+  doc.text(`Status: ${status}`,80,y+10);
+  y+=26;
+  const comment=(p.comments&&p.comments[assessment.id])||p.classTeacherComment||'';
+  doc.setFont('helvetica','bold');doc.setFontSize(10);doc.setTextColor(23,32,51);
+  doc.text('Class Teacher Comment:',14,y);
+  doc.setFont('helvetica','normal');doc.setFontSize(9.5);
+  const lines=doc.splitTextToSize(String(comment||'No comment recorded.'),W-28);
+  doc.text(lines,14,y+6);
+  doc.setFontSize(8);doc.setTextColor(100,116,139);
+  doc.text('Generated from EduSend Admin Portal',14,288);
+}
+let currentRec=null;
+window.downloadPupilPdf=async pid=>{
+  if(!currentRec)return;
+  try{
+    const db=currentRec.data||{},cls=(db.classes||[])[0]||{};
+    const assessment=(db.assessments||[]).find(a=>a.id===cls.activeAssessmentId)||(db.assessments||[])[0]||{};
+    const subjects=(db.subjects||[]).filter(s=>s.classId===cls.id&&s.active!==false);
+    const p=(db.pupils||[]).find(x=>x.id===pid);if(!p)return;
+    const JsPDF=await ensureAdminPdf(),doc=new JsPDF({unit:'mm',format:'a4'});
+    drawAdminReportPage(doc,db,cls,assessment,subjects,p);
+    doc.save(`${slug(cls.name||'Class')}_${slug(p.name||'Pupil')}_${slug(assessment.name||'Report')}.pdf`);
+  }catch(e){alert('PDF error: '+e.message);}
+};
+window.sendPupilReport=async pid=>{
+  if(!currentRec)return;
+  try{
+    const db=currentRec.data||{},cls=(db.classes||[])[0]||{};
+    const assessment=(db.assessments||[]).find(a=>a.id===cls.activeAssessmentId)||(db.assessments||[])[0]||{};
+    const subjects=(db.subjects||[]).filter(s=>s.classId===cls.id&&s.active!==false);
+    const p=(db.pupils||[]).find(x=>x.id===pid);if(!p)return;
+    const JsPDF=await ensureAdminPdf(),doc=new JsPDF({unit:'mm',format:'a4'});
+    drawAdminReportPage(doc,db,cls,assessment,subjects,p);
+    const fname=`${slug(cls.name||'Class')}_${slug(p.name||'Pupil')}_${slug(assessment.name||'Report')}.pdf`;
+    const msg=`${cls.schoolName||'EduSend'} — ${assessment.name||'Report'}, ${cls.term||''} ${cls.academicYear||''} report for ${p.name}.`;
+    const blob=doc.output('blob');
+    const file=new File([blob],fname,{type:'application/pdf'});
+    if(navigator.share&&(!navigator.canShare||navigator.canShare({files:[file]}))){
+      await navigator.share({files:[file],title:`${p.name} - Report Form`,text:msg});return;
+    }
+    doc.save(fname);
+    const phone=normZmPhone(p.parentPhone);
+    const wa=`https://wa.me/${phone}?text=${encodeURIComponent(msg+' The PDF report has been downloaded; please attach it here.')}`;
+    window.open(wa,'_blank','noopener');
+  }catch(e){if(e.name!=='AbortError')alert('Could not send report: '+e.message);}
+};
+window.downloadAllProcessedPdfs=async onlyDone=>{
+  if(!currentRec)return;
+  try{
+    const db=currentRec.data||{},cls=(db.classes||[])[0]||{};
+    const assessment=(db.assessments||[]).find(a=>a.id===cls.activeAssessmentId)||(db.assessments||[])[0]||{};
+    const subjects=(db.subjects||[]).filter(s=>s.classId===cls.id&&s.active!==false);
+    const marks=db.marks||{};
+    let pupils=(db.pupils||[]).filter(p=>p.classId===cls.id&&p.active!==false);
+    if(onlyDone){
+      pupils=pupils.filter(p=>subjects.length>0&&subjects.every(s=>{const raw=marks[`${assessment.id}:${p.id}:${s.id}`];return raw==='ABSENT'||(raw!==null&&raw!==undefined&&raw!==''&&Number.isFinite(Number(raw)));}));
+    }
+    if(!pupils.length){alert('No processed reports found yet for this class.');return;}
+    const JsPDF=await ensureAdminPdf(),doc=new JsPDF({unit:'mm',format:'a4'});
+    pupils.forEach((p,i)=>{if(i)doc.addPage();drawAdminReportPage(doc,db,cls,assessment,subjects,p);});
+    doc.save(`${slug(cls.name||'Class')}_${slug(assessment.name||'Reports')}_${onlyDone?'Processed':'All'}.pdf`);
+  }catch(e){alert('PDF error: '+e.message);}
+};
+
 window.openWorkspace=async encodedKey=>{
   const key=decodeURIComponent(encodedKey);
   app.innerHTML='<div class="card">Loading class report data…</div>';
@@ -260,6 +383,7 @@ window.openWorkspace=async encodedKey=>{
 };
 
 function renderWorkspace(rec){
+  currentRec=rec;
   const db=rec.data||{};
   const cls=(db.classes||[])[0]||{};
   const assessment=(db.assessments||[]).find(a=>a.id===cls.activeAssessmentId)||(db.assessments||[])[0]||{};
@@ -286,8 +410,8 @@ function renderWorkspace(rec){
     const complete=subjects.length>0&&checked===subjects.length;
     const badge=!complete?'<span class="pill pending">Incomplete</span>':isPromo?(passed>=4?`<span class="pill proceed">Proceed (${passed}/${subjects.length})</span>`:`<span class="pill repeat">Repeat (${passed}/${subjects.length})</span>`):`<span class="pill proceed">${passed}/${subjects.length} ≥40%</span>`;
     const comment=(p.comments&&p.comments[assessment.id])||p.classTeacherComment||'';
-    return `<tr>
-      <td><b>${esc(p.name)}</b><br><span class="muted">${esc(p.sex==='F'?'Female':p.sex==='M'?'Male':'—')}</span></td>
+    return `<tr data-done="${complete?'1':'0'}">
+      <td><b>${esc(p.name)}</b><br><span class="muted">${esc(p.sex==='F'?'Female':p.sex==='M'?'Male':'—')}</span><div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:6px"><button type="button" class="btn ghost" style="padding:4px 7px;font-size:11px" onclick="downloadPupilPdf('${esc(p.id)}')">PDF</button><button type="button" class="btn wa" style="padding:4px 7px;font-size:11px" onclick="sendPupilReport('${esc(p.id)}')">Send Parent</button></div></td>
       ${cells}
       <td>${badge}</td>
       <td style="min-width:220px"><textarea rows="2" ${ro?'disabled':''} data-cpid="${esc(p.id)}" style="font-size:12px">${esc(comment)}</textarea>${ro?'':`<button class="btn ghost" style="padding:4px 8px;font-size:11px;margin-top:4px" data-save-c="${esc(p.id)}">Save comment</button>`}</td>
@@ -304,11 +428,17 @@ function renderWorkspace(rec){
         <button class="btn ghost" onclick="loadDashboard()">← All Classes</button>
         ${ro?'':`<button class="btn restore" onclick="restoreDataToPhone('${ek}','${esc(cls.name||'Class')}','${esc(cls.teacherName||'Teacher')}')">Restore Data</button>`}
         <button class="btn ghost" onclick="downloadBackup('${ek}')">Download Backup</button>
-        <button class="btn wa" onclick="sendToTeacherWhatsApp('${ek}')">Send via WhatsApp</button>
+        <button class="btn ghost" onclick="downloadAllProcessedPdfs(true)">Download Processed PDFs</button>
+        <button class="btn wa" onclick="sendToTeacherWhatsApp('${ek}')">WhatsApp Teacher</button>
         ${ro?'':`<button class="btn primary" id="saveMarksBtn">Save Mark Changes</button>`}
       </div>
     </div>
     ${ro?'<div class="muted" style="background:#fff7ed;border:1px solid #fed7aa;padding:8px 10px;border-radius:10px;margin-bottom:10px">Your account is <b>View only</b>. Ask the Owner if you need edit access.</div>':''}
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px" id="wsFilter">
+      <button type="button" class="btn primary" style="padding:5px 11px;font-size:12px" data-wf="all">All Pupils (${pupils.length})</button>
+      <button type="button" class="btn ghost" style="padding:5px 11px;font-size:12px" data-wf="done">Processed (${pupils.filter(p=>subjects.length>0&&subjects.every(s=>{const raw=marks[`${assessment.id}:${p.id}:${s.id}`];return raw==='ABSENT'||(raw!==null&&raw!==undefined&&raw!==''&&Number.isFinite(Number(raw)));})).length})</button>
+      <button type="button" class="btn ghost" style="padding:5px 11px;font-size:12px" data-wf="pending">Incomplete</button>
+    </div>
     <div id="wsMsg"></div>
     <div class="table-wrap"><table>
       <thead><tr><th>Pupil</th>${headCols}<th>Status</th><th>Teacher Comment</th></tr></thead>
@@ -316,6 +446,15 @@ function renderWorkspace(rec){
     </table></div>
   </div>`;
 
+  app.querySelectorAll('[data-wf]').forEach(btn=>{
+    btn.onclick=()=>{
+      const mode=btn.dataset.wf;
+      app.querySelectorAll('[data-wf]').forEach(b=>b.className=b===btn?'btn primary':'btn ghost');
+      app.querySelectorAll('tbody tr[data-done]').forEach(tr=>{
+        tr.style.display=mode==='all'?'':(mode==='done'&&tr.dataset.done==='1')||(mode==='pending'&&tr.dataset.done==='0')?'':'none';
+      });
+    };
+  });
   if(!ro){
     document.getElementById('saveMarksBtn').onclick=async()=>{
       const msg=document.getElementById('wsMsg');
