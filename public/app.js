@@ -1038,6 +1038,25 @@
     const passed=m.rows.filter(r=>r.status==='mark'&&Number(r.mark)>=40).length;
     return{passed,total:m.summary.total,label:passed>=4?'Proceed to next grade':'Fail, repeat',proceed:passed>=4};
   }
+  function promotionCommentSentence(promo,sex){
+    if(!promo)return'';
+    const pr=pronouns(sex),sub=pr.subjL==='the learner'?'the learner':pr.subjL;
+    if(promo.proceed){
+      return promo.passed>=promo.total
+        ? `Having passed all ${promo.total} subjects at 40% or above, ${sub} has qualified to proceed to the next grade.`
+        : `With ${promo.passed} of ${promo.total} subjects at 40% or above, ${sub} has qualified to proceed to the next grade.`;
+    }
+    return promo.passed===0
+      ? `Since no subject reached the 40% pass mark, ${sub} has not met the four-subject requirement and is advised to repeat the grade.`
+      : `With only ${promo.passed} of ${promo.total} subject${promo.passed===1?'':'s'} at 40% or above, ${sub} has not met the four-subject requirement and is advised to repeat the grade.`;
+  }
+  function appendPromotionIfMissing(text,promo,sex){
+    const clean=String(text||'').trim();
+    if(!promo||!clean)return clean;
+    if(/proceed to (the )?next grade|fail,\s*repeat|repeat the grade|promotion (decision|status)/i.test(clean))return clean;
+    const sep=/[.!?]$/.test(clean)?' ':'. ';
+    return clean+sep+promotionCommentSentence(promo,sex);
+  }
   function pronouns(sex){const s=String(sex||'').toUpperCase();if(s==='F')return{subj:'She',subjL:'she',obj:'her'};if(s==='M')return{subj:'He',subjL:'he',obj:'him'};return{subj:'The learner',subjL:'the learner',obj:'the learner'};}
   function smartLocalComment(d,p,m){
     const entered=m.rows.filter(x=>x.status==='mark'),pr=pronouns(p.sex),name=p.name||'This pupil',assessment=d.assessment.name,boarding=d.class?.schoolType==='BOARDING',endTerm=assessment==='End of Term Test',mockExam=/Mock Exam$/i.test(assessment),calendar=schoolCalendarLabel(d),reopen=d.assessment?.schoolDateType==='OPENS'&&d.assessment?.schoolDate?formatStoredDate(d.assessment.schoolDate):'';

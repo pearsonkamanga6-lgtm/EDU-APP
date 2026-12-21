@@ -225,6 +225,18 @@ function promotionDecision(term,assessmentName,rows,summary){
   const passed=(rows||[]).filter(r=>r.status==='mark'&&Number(r.mark)>=40).length;
   return{passed,total:summary.total,label:passed>=4?'Proceed to next grade':'Fail, repeat',proceed:passed>=4};
 }
+function promotionCommentSentence(promo,sex){
+  if(!promo)return'';
+  const pr=pronouns(sex),sub=pr.subjL==='the learner'?'the learner':pr.subjL;
+  if(promo.proceed){
+    return promo.passed>=promo.total
+      ? `Having passed all ${promo.total} subjects at 40% or above, ${sub} has qualified to proceed to the next grade.`
+      : `With ${promo.passed} of ${promo.total} subjects at 40% or above, ${sub} has qualified to proceed to the next grade.`;
+  }
+  return promo.passed===0
+    ? `Since no subject reached the 40% pass mark, ${sub} has not met the four-subject requirement and is advised to repeat the grade.`
+    : `With only ${promo.passed} of ${promo.total} subject${promo.passed===1?'':'s'} at 40% or above, ${sub} has not met the four-subject requirement and is advised to repeat the grade.`;
+}
 
 function pupilReportSnapshot(db,user,pupil){
   const c=ctx(db),cls=c.userClass(user.id),assessment=c.userAssessment(user.id);if(!cls||!assessment)return null;
