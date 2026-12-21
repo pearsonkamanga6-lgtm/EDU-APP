@@ -1,5 +1,5 @@
 (() => {
-  const APP_VERSION='3.1.17';
+  const APP_VERSION='3.1.18';
   const app=document.getElementById('app');
   const state={me:null,page:'home',saveTimer:null,recoveryTimer:null,mirrorTimer:null,recoveryBusy:false,mirrorBusy:false};
   const esc=s=>String(s??'').replace(/[&<>'"]/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[ch]));
@@ -1055,15 +1055,15 @@
     else text+=`Please continue supporting regular home revision, discussion of schoolwork and timely attention to the weaker subjects before the next assessment. `;
     if(calendar)text+=`${calendar}. `;
     const promo=promotionDecision(d,m);
-    if(promo)text+=`Promotion decision: ${promo.label} (${promo.passed} subject${promo.passed===1?'':'s'} at 40% or above). `;
+    if(promo)text+=`${promotionCommentSentence(promo,p.sex)} `;
     text+=`Continued encouragement from both home and school can help strengthen the next result.`;
     return text;
   }
-  function teacherComment(d,p,m){return String(p.classTeacherComment||'').trim()||smartLocalComment(d,p,m);}
+  function teacherComment(d,p,m){const saved=String(p.classTeacherComment||'').trim(),base=saved||smartLocalComment(d,p,m);return saved?appendPromotionIfMissing(base,promotionDecision(d,m),p.sex):base;}
 
   function renderReports(c){
     const d=state.me;if(!setupComplete()){c.innerHTML='<div class="notice">Add at least one subject and at least one pupil first.</div>';return;}
-    const cards=d.pupils.map(p=>{const m=reportModel(d,p),saved=String(p.classTeacherComment||'').trim();return `<article class="report-card"><div><b>${esc(p.name)}</b><small>${esc(p.examNo||'No exam number')}</small><span class="status ${m.summary.complete?'ready':'pending'}">${m.summary.complete?'Ready for WhatsApp':`${m.summary.entered}/${m.summary.total} subjects`}</span>${saved?'<span class="comment-saved">✨ Comment saved</span>':''}</div><div class="report-actions"><button class="btn ghost" data-preview="${p.id}">Preview / Comment</button><button class="btn primary" data-pdf="${p.id}">PDF</button><button class="btn whatsapp" data-share="${p.id}">WhatsApp</button></div></article>`}).join('');
+    const cards=d.pupils.map(p=>{const m=reportModel(d,p),promo=promotionDecision(d,m),saved=String(p.classTeacherComment||'').trim(),promoBadge=promo?`<span class="status" style="background:${promo.proceed?'#ecfdf3':'#fef2f2'};color:${promo.proceed?'#166534':'#991b1b'};border:1px solid ${promo.proceed?'#bbf7d0':'#fecaca'};">${esc(promo.label)} (${promo.passed}/${promo.total})</span>`:'';return `<article class="report-card"><div><b>${esc(p.name)}</b><small>${esc(p.examNo||'No exam number')}</small><span class="status ${m.summary.complete?'ready':'pending'}">${m.summary.complete?'Ready for WhatsApp':`${m.summary.entered}/${m.summary.total} subjects`}</span>${promoBadge}${saved?'<span class="comment-saved">✨ Comment saved</span>':''}</div><div class="report-actions"><button class="btn ghost" data-preview="${p.id}">Preview / Comment</button><button class="btn primary" data-pdf="${p.id}">PDF</button><button class="btn whatsapp" data-share="${p.id}">WhatsApp</button></div></article>`}).join('');
     c.innerHTML=`${workflowBar('reports')}<div class="page-head row-head"><div><h2>Reports</h2><p>${esc(assessmentLabel(d))} • ${esc(d.class?.term||'Term 1')} ${esc(d.class?.academicYear||'')} • position and TOTAL SAT update from entered marks.</p></div><button id="allPdf" class="btn primary">Download All</button></div><div class="report-list">${cards}</div>`;
     c.querySelectorAll('[data-preview]').forEach(b=>b.onclick=()=>previewReport(b.dataset.preview));c.querySelectorAll('[data-pdf]').forEach(b=>b.onclick=()=>downloadOne(b.dataset.pdf));c.querySelectorAll('[data-share]').forEach(b=>b.onclick=()=>shareOne(b.dataset.share));byId('allPdf').onclick=downloadAll;
   }

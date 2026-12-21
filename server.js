@@ -6,7 +6,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { URL } = require('url');
 
-const APP_VERSION = '3.1.17';
+const APP_VERSION = '3.1.18';
 const ROOT = __dirname;
 const PUBLIC_DIR = path.join(ROOT, 'public');
 const DATA_DIR = process.env.EDUSEND_DATA_DIR || path.join(ROOT, 'data');
@@ -250,7 +250,7 @@ function smartLocalComment(snapshot){
   else if(boarding&&endTerm)text+=`As ${name} is now with you for the holiday, please continue encouraging ${pr.obj}, help ${pr.obj} maintain a simple revision routine and give particular attention to weaker subjects${snapshot.schoolDateType==='OPENS'&&snapshot.schoolDate?` before school reopens on ${humanDate(snapshot.schoolDate)}`:' before school reopens'}. `;
   else if(endTerm)text+=`During the holiday, please continue encouraging ${pr.obj} to keep a balanced revision routine, correct mistakes from this assessment and prepare steadily for the next term. `;
   else text+=`Please continue supporting regular home revision, discussion of schoolwork and timely attention to weaker subjects before the next assessment. `;
-  if(schoolCalendar)text+=`${schoolCalendar}. `;if(snapshot.promotion)text+=`Promotion decision: ${snapshot.promotion.label} (${snapshot.promotion.passed} subject${snapshot.promotion.passed===1?'':'s'} at 40% or above). `;text+=`Continued encouragement from both home and school can help strengthen the next result.`;return text;
+  if(schoolCalendar)text+=`${schoolCalendar}. `;if(snapshot.promotion)text+=`${promotionCommentSentence(snapshot.promotion,pupil.sex)} `;text+=`Continued encouragement from both home and school can help strengthen the next result.`;return text;
 }
 
 function aiSystemPrompt(snapshot){
@@ -261,7 +261,7 @@ function aiSystemPrompt(snapshot){
   else if(endTerm)context='This is a day school and the End of Term Test. The learner is with the family during the holiday. Encourage balanced holiday revision and preparation for the next term.';
   else context='This is a day school. The learner normally returns home daily. Encourage appropriate home support, regular revision and discussion of schoolwork without inventing family circumstances.';
   if(mockExam)context+=` This is a Grade 12 ${snapshot.assessment}. Treat it as an examination-readiness assessment: advise the parent/guardian to encourage correction of examination weaknesses, past-paper practice, time management and focused preparation for the next examination, without inventing readiness facts.`;
-  const promoRule=snapshot.promotion?` This is Term 3 End of Term Test. Include the exact promotion decision: "${snapshot.promotion.label}" (${snapshot.promotion.passed} subject${snapshot.promotion.passed===1?'':'s'} at 40% or above).`:' Do NOT mention promotion, proceeding to the next grade, or repeating for this term/assessment.';
+  const promoRule=snapshot.promotion?` This is Term 3 End of Term Test. Write one natural, realistic promotion sentence stating that the learner should ${snapshot.promotion.proceed?'proceed to the next grade':'repeat the grade'} based on passing ${snapshot.promotion.passed} of ${snapshot.promotion.total} subjects at 40% or above (minimum 4 required to proceed).`:' Do NOT mention promotion, proceeding to the next grade, or repeating for this term/assessment.';
   const calendar=snapshot.schoolCalendar?` The report states: ${snapshot.schoolCalendar}. Use this date naturally when relevant, especially for holiday/reopening advice, but do not repeat it awkwardly.`:'';
   return`You write class-teacher comments for Zambian school report forms. Produce one polished paragraph only, about 90-150 words. Make it natural, specific, parent-friendly, encouraging and professional. Analyse only the supplied pupil data: actual marks, strongest and weakest subjects, grading, Best 6/points/division when supplied, assessment, school type, genuinely missing marks and subjects marked absent. ${scale} ${context}${promoRule}${calendar} Never invent attendance, discipline, conduct, improvement/decline over time, family circumstances or personal qualities that are not present in the data. If results are incomplete, say so tactfully and do not invent missing marks. Give practical advice based on weaker entered subjects. Do not use bullets, markdown, headings or quotation marks.`;
 }
