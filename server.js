@@ -7,7 +7,7 @@ const crypto = require('crypto');
 const { URL } = require('url');
 const sb = require('./supabase.js');
 
-const APP_VERSION = '3.1.20';
+const APP_VERSION = '3.1.21';
 const ROOT = __dirname;
 const PUBLIC_DIR = path.join(ROOT, 'public');
 const DATA_DIR = process.env.EDUSEND_DATA_DIR || path.join(ROOT, 'data');
@@ -490,6 +490,17 @@ async function handleAdminApi(req,res,urlObj){
       return sendJson(res,200,{deleted:true});
     }
   }
+  if(req.method==='POST'&&pathname==='/api/admin/restore-link'){
+    if(!session.canEdit&&session.role!=='owner')return sendError(res,403,'Your account is view-only.');
+    const b=await readJson(req);
+    const key=String(b.workspaceKey||'').trim();
+    if(!/^[a-f0-9]{48}$/.test(key))return sendError(res,400,'Invalid workspace key');
+    const rec=await sb.getWorkspaceRecord(key);
+    if(!rec||!rec.data)return sendError(res,404,'Workspace not found in Supabase');
+    try{writeLocal(key,migrateDb(rec.data));}catch{}
+    const token=sb.signToken({purpose:'restore_workspace',workspaceKey:key});
+    return sendJson(res,200,{url:`/restore?token=${encodeURIComponent(token)}`,expiresInHours:24,refreshedLocal:true});
+  }
   return sendError(res,404,'Admin endpoint not found');
 }
 
@@ -516,7 +527,7 @@ async function api(req,res,urlObj){
 const MIME={'.html':'text/html; charset=utf-8','.js':'application/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json; charset=utf-8','.webmanifest':'application/manifest+json; charset=utf-8','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.svg':'image/svg+xml'};
 function serveStatic(pathname,res){let rel=decodeURIComponent(pathname||'/');if(rel==='/'||rel==='')rel='/index.html';else if(rel==='/admin'||rel==='/admin/')rel='/admin.html';const file=path.normalize(path.join(PUBLIC_DIR,rel));if(!file.startsWith(PUBLIC_DIR))return false;let final=file;try{if(fs.statSync(final).isDirectory())final=path.join(final,'index.html');}catch{return false;}try{const data=fs.readFileSync(final);{const base=path.basename(final);const fresh=['service-worker.js','app.js','styles.css','index.html','admin.html'].includes(base);res.writeHead(200,{'Content-Type':MIME[path.extname(final).toLowerCase()]||'application/octet-stream','Cache-Control':fresh?'no-store, no-cache, must-revalidate':'public, max-age=60'});}res.end(data);return true;}catch{return false;}}
 
-const server=http.createServer(async(req,res)=>{const urlObj=new URL(req.url,`http://${req.headers.host||'localhost'}`);try{if(urlObj.pathname.startsWith('/api/')){await api(req,res,urlObj);return;}if(!serveStatic(urlObj.pathname,res))sendError(res,404,'Not found');}catch(err){console.error(err);if(!res.headersSent)sendError(res,err.status||500,err.message||'Server error');else res.end();}});
+const server=http.createServer(async(req,res)=>{const urlObj=new URL(req.url,`http://${req.headers.host||'localhost'}`);try{if(urlObj.pathname==='/restore'&&req.method==='GET'){const tok=String(urlObj.searchParams.get('token')||'').trim();const payload=sb.verifyToken(tok);if(!payload||payload.purpose!=='restore_workspace'||!/^[a-f0-9]{48}$/.test(String(payload.workspaceKey||''))){res.writeHead(400,{'Content-Type':'text/html; charset=utf-8'});res.end('<!doctype html><html><body style="font-family:system-ui;padding:32px;text-align:center"><h2>Restore link expired or invalid</h2><p>Ask your EduSend Admin to send a fresh Restore link.</p><p><a href="/">Open EduSend</a></p></body></html>');return;}await ensureLocalFromSupabase(payload.workspaceKey);const secure=String(req.headers['x-forwarded-proto']||'').toLowerCase().includes('https');res.setHeader('Set-Cookie',`${COOKIE_NAME}=${payload.workspaceKey}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${COOKIE_MAX_AGE}${secure?'; Secure':''}`);res.writeHead(302,{Location:'/?restored=1','Cache-Control':'no-store'});res.end();return;}if(urlObj.pathname.startsWith('/api/')){await api(req,res,urlObj);return;}if(!serveStatic(urlObj.pathname,res))sendError(res,404,'Not found');}catch(err){console.error(err);if(!res.headersSent)sendError(res,err.status||500,err.message||'Server error');else res.end();}});
 
 initStorage().then(()=>server.listen(PORT,HOST,()=>{console.log(`EduSend V${APP_VERSION} running on http://${HOST}:${PORT}`);console.log(`Storage: ${storageMode} (separate browser workspaces; no DATABASE_URL required)`);console.log(`Supabase sync: ${sb.supabaseEnabled()?'configured':'not configured'}`);
 console.log(`Online AI comments: ${OPENAI_API_KEY?'configured':'not configured (Smart Local fallback active)'}`);console.log('Account sign-in: disabled; activation-code gate removed for paid release.');})).catch(err=>{console.error('Could not initialise storage:',err);process.exit(1);});

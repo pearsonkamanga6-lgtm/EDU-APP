@@ -1,5 +1,5 @@
 (() => {
-  const APP_VERSION='3.1.20';
+  const APP_VERSION='3.1.21';
   const app=document.getElementById('app');
   const state={me:null,page:'home',saveTimer:null,recoveryTimer:null,mirrorTimer:null,recoveryBusy:false,mirrorBusy:false};
   const esc=s=>String(s??'').replace(/[&<>'"]/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[ch]));
@@ -199,8 +199,12 @@
   function renderShell(){
     const d=state.me;
     const teacher=d?.class?.teacherName||d?.user?.name||'';
-    app.innerHTML=`<div class="shell"><header class="topbar"><div><div class="app-title-row"><div class="app-title">EduSend</div><span class="version-badge">v${APP_VERSION}</span><a href="/admin" style="margin-left:auto;font-size:12px;color:#fff;opacity:.85;text-decoration:none;border:1px solid rgba(255,255,255,.35);padding:2px 8px;border-radius:999px">Admin</a></div><div class="subtle">${esc(d.class?.name||'My Class')}${teacher?` • ${esc(teacher)}`:''}</div></div></header><main id="content" class="content"></main><nav class="bottom-nav"><button data-nav="home">⌂<span>Home</span></button><button data-nav="pupils">👥<span>Pupils</span></button><button data-nav="results">✎<span>Results</span></button><button data-nav="reports">▤<span>Reports</span></button></nav></div>`;
+    app.innerHTML=`<div class="shell"><header class="topbar"><div><div class="app-title-row"><div class="app-title">EduSend</div><span class="version-badge">v${APP_VERSION}</span><div class="role-menu-wrap" style="margin-left:auto;position:relative"><button type="button" id="roleMenuBtn" style="font-size:12px;font-weight:700;color:#fff;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.4);padding:4px 10px;border-radius:999px;cursor:pointer">Menu ▾</button><div id="roleMenuPop" style="display:none;position:absolute;right:0;top:calc(100% + 6px);min-width:215px;background:#fff;color:#172033;border:1px solid #dbe4ef;border-radius:12px;box-shadow:0 10px 28px rgba(11,47,107,.18);padding:6px;z-index:50"><button type="button" id="roleTeacherBtn" style="display:block;width:100%;text-align:left;background:none;border:0;padding:10px 12px;border-radius:8px;font-size:13px;font-weight:700;color:#0b2f6b;cursor:pointer">Class Teacher</button><a href="/admin?role=owner" style="display:block;text-decoration:none;padding:10px 12px;border-radius:8px;font-size:13px;font-weight:700;color:#172033">Login as Admin</a><a href="/admin?role=guidance" style="display:block;text-decoration:none;padding:10px 12px;border-radius:8px;font-size:13px;font-weight:700;color:#172033">Login as Guidance Teacher</a></div></div></div><div class="subtle">${esc(d.class?.name||'My Class')}${teacher?` • ${esc(teacher)}`:''}</div></div></header><main id="content" class="content"></main><nav class="bottom-nav"><button data-nav="home">⌂<span>Home</span></button><button data-nav="pupils">👥<span>Pupils</span></button><button data-nav="results">✎<span>Results</span></button><button data-nav="reports">▤<span>Reports</span></button></nav></div>`;
     document.querySelectorAll('[data-nav]').forEach(b=>b.onclick=()=>navigate(b.dataset.nav));
+    const rmb=document.getElementById('roleMenuBtn'),rmp=document.getElementById('roleMenuPop'),rtb=document.getElementById('roleTeacherBtn');
+    if(rmb&&rmp){rmb.onclick=e=>{e.stopPropagation();rmp.style.display=rmp.style.display==='none'?'block':'none';};document.addEventListener('click',()=>{if(rmp)rmp.style.display='none';});}
+    if(rtb&&rmp){rtb.onclick=()=>{rmp.style.display='none';navigate('home');};}
+    if(new URLSearchParams(location.search).get('restored')==='1'){const c=document.getElementById('content');if(c){const ban=document.createElement('div');ban.style.cssText='background:#ecfdf3;color:#166534;border:1px solid #bbf7d0;border-radius:12px;padding:10px 14px;margin:0 0 12px;font-size:13px;font-weight:700';ban.textContent='Your class data has been restored successfully.';c.prepend(ban);}try{history.replaceState({},'',location.pathname);}catch{}}
   }
 
   async function refresh(){state.me=await api('/api/class-data');}

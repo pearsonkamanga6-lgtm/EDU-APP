@@ -21,6 +21,9 @@
   .primary{background:var(--navy);color:#fff}
   .ghost{background:#fff;border:1px solid var(--line);color:var(--navy)}
   .wa{background:#16a34a;color:#fff}
+  .restore{background:#0284c7;color:#fff}
+  .modal-bg{position:fixed;inset:0;background:rgba(15,23,42,.5);display:flex;align-items:center;justify-content:center;padding:16px;z-index:100}
+  .modal-card{background:#fff;border-radius:16px;padding:20px;max-width:460px;width:100%;box-shadow:0 20px 48px rgba(15,23,42,.25)}
   .danger{background:#fee2e2;color:var(--red)}
   .kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:14px}
   .kpi{background:#fff;border:1px solid var(--line);border-radius:14px;padding:14px}
@@ -92,7 +95,7 @@ window.downloadBackup=async encodedKey=>{
     const rec=await api('/api/admin/workspace?key='+encodeURIComponent(key));
     const db=rec.data||{};
     const cls=(db.classes||[])[0]||{};
-    const payload={appVersion:'3.1.20',exportedAt:new Date().toISOString(),data:db};
+    const payload={appVersion:'3.1.21',exportedAt:new Date().toISOString(),data:db};
     const blob=new Blob([JSON.stringify(payload,null,2)],{type:'application/json'});
     const url=URL.createObjectURL(blob);
     const a=document.createElement('a');
@@ -126,11 +129,49 @@ window.sendToTeacherWhatsApp=async encodedKey=>{
   }catch(err){alert('Could not prepare WhatsApp message: '+err.message);}
 };
 
+
+window.restoreDataToPhone=async (encodedKey, classLabel, teacherLabel)=>{
+  const key=decodeURIComponent(encodedKey);
+  try{
+    const r=await api('/api/admin/restore-link',{method:'POST',body:JSON.stringify({workspaceKey:key})});
+    const fullUrl=location.origin+r.url;
+    const msg=[
+      `Hello ${teacherLabel||'Teacher'},`,
+      `Your EduSend class data for ${classLabel||'your class'} has been restored.`,
+      `Tap this link on your phone (Chrome or Safari) to load all your pupils, marks, and comments back right now:`,
+      fullUrl,
+      `(This link stays valid for 24 hours.)`
+    ].join('\n');
+    const waUrl='https://wa.me/?text='+encodeURIComponent(msg);
+    const wrap=document.createElement('div');
+    wrap.className='modal-bg';
+    wrap.innerHTML=`<div class="modal-card">
+      <h3 style="margin:0 0 8px;color:var(--navy)">Data Restored</h3>
+      <p class="muted" style="margin:0 0 12px;line-height:1.45"><b>${esc(classLabel||'Class')}</b> (${esc(teacherLabel||'Teacher')}) has been refreshed on the server. Their original phone will load it automatically on next open.</p>
+      <p class="muted" style="margin:0 0 6px"><b>If they switched phones or lost their browser data</b>, send them this 1-tap Restore Link (valid 24 hours):</p>
+      <input id="rlInput" readonly value="${esc(fullUrl)}" style="font-size:12px;margin-bottom:10px">
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn ghost" id="rlCopy">Copy Link</button>
+        <a class="btn wa" style="text-decoration:none;display:inline-flex;align-items:center" href="${waUrl}" target="_blank" rel="noopener">Send via WhatsApp</a>
+        <button class="btn primary" style="margin-left:auto" id="rlClose">Done</button>
+      </div>
+      <div id="rlMsg" class="ok" style="min-height:18px"></div>
+    </div>`;
+    document.body.appendChild(wrap);
+    wrap.querySelector('#rlClose').onclick=()=>wrap.remove();
+    wrap.onclick=e=>{if(e.target===wrap)wrap.remove();};
+    wrap.querySelector('#rlCopy').onclick=async()=>{
+      try{await navigator.clipboard.writeText(fullUrl);wrap.querySelector('#rlMsg').textContent='Link copied!';}
+      catch{wrap.querySelector('#rlInput').select();wrap.querySelector('#rlMsg').textContent='Select & copy the link above.';}
+    };
+  }catch(err){alert('Could not create restore link: '+err.message);}
+};
+
 function renderLogin(msg=''){
   logoutBtn.style.display='none';
   roleBadge.textContent='';
   app.innerHTML=`<div class="card login-wrap">
-    <h2 style="margin:0 0 6px;color:var(--navy)">Owner &amp; Guidance Sign In</h2>
+    <h2 style="margin:0 0 6px;color:var(--navy)">${new URLSearchParams(location.search).get('role')==='guidance'?'Guidance Teacher Sign In':new URLSearchParams(location.search).get('role')==='owner'?'Admin (Owner) Sign In':'Owner &amp; Guidance Sign In'}</h2>
     <p class="muted" style="margin:0 0 16px">Sign in to view synced classes, Proceed vs Repeat counts, correct reports, and send backups back to teachers.</p>
     <form id="loginForm">
       <label>Email<input id="email" type="email" autocomplete="username" required placeholder="pearsonkamanga6@gmail.com"></label>
@@ -194,7 +235,7 @@ function renderOverview(tabsHtml){
       <thead><tr><th>Class</th><th>School</th><th>Teacher</th><th>Term / Year</th><th>Assessment</th><th>Pupils</th><th>Done</th><th>Proceed</th><th>Repeat</th><th>Updated</th><th class="sticky-actions">Actions</th></tr></thead>
       <tbody id="snapRows"></tbody>
     </table></div>
-    ${rows.length?'':'<p class="muted" style="margin:12px 0 0">No classes have synced yet. Once teachers open EduSend online on v3.1.20, their classes will appear here automatically.</p>'}
+    ${rows.length?'':'<p class="muted" style="margin:12px 0 0">No classes have synced yet. Once teachers open EduSend online on v3.1.21, their classes will appear here automatically.</p>'}
   </div>`;
   const draw=filter=>{
     const f=String(filter||'').trim().toLowerCase();
@@ -214,6 +255,7 @@ function renderOverview(tabsHtml){
       <td class="muted">${new Date(r.submitted_at).toLocaleString()}</td>
       <td class="sticky-actions"><div class="act-row">
         <button class="btn primary" onclick="openWorkspace('${ek}')">${session.canEdit?'Open':'View'}</button>
+        ${session.canEdit?`<button class="btn restore" onclick="restoreDataToPhone('${ek}','${esc(r.class_name||'Class')}','${esc(r.teacher_name||'Teacher')}')" title="Restore data back to teacher's phone">Restore Data</button>`:''}
         <button class="btn ghost" onclick="downloadBackup('${ek}')" title="Download backup JSON">Backup</button>
         <button class="btn wa" onclick="sendToTeacherWhatsApp('${ek}')" title="Send instructions via WhatsApp">WhatsApp</button>
       </div></td>
@@ -278,6 +320,7 @@ function renderWorkspace(rec){
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <button class="btn ghost" onclick="loadDashboard()">← All Classes</button>
+        ${ro?'':`<button class="btn restore" onclick="restoreDataToPhone('${ek}','${esc(cls.name||'Class')}','${esc(cls.teacherName||'Teacher')}')">Restore Data</button>`}
         <button class="btn ghost" onclick="downloadBackup('${ek}')">Download Backup</button>
         <button class="btn wa" onclick="sendToTeacherWhatsApp('${ek}')">Send via WhatsApp</button>
         ${ro?'':`<button class="btn primary" id="saveMarksBtn">Save Mark Changes</button>`}

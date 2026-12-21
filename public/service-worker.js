@@ -1,5 +1,5 @@
-const VERSION = '3.1.20';
-const CACHE = 'edusend-v3-1-20';
+const VERSION = '3.1.21';
+const CACHE = 'edusend-v3-1-21';
 const SHELL = ['/', '/index.html', '/styles.css?v=' + VERSION, '/app.js?v=' + VERSION];
 
 self.addEventListener('install', event => {
