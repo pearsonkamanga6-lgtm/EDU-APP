@@ -429,10 +429,20 @@ async function handleAdminApi(req,res,urlObj){
   }
   if(req.method==='GET'&&pathname==='/api/admin/workspace'){
     const key=String(urlObj.searchParams.get('key')||'').trim();
-    if(!key)return sendError(res,400,'Missing workspace key');
-    const rec=await sb.getWorkspaceRecord(key);
+    const snapKey=String(urlObj.searchParams.get('snapshotKey')||'').trim();
+    if(!key&&!snapKey)return sendError(res,400,'Missing workspace key');
+    let rec=snapKey?await sb.getWorkspaceRecord(snapKey):null;
+    let usedFallback=false;
+    if(!rec&&key){rec=await sb.getWorkspaceRecord(key);usedFallback=Boolean(snapKey);}
     if(!rec)return sendError(res,404,'Workspace not found');
-    return sendJson(res,200,rec);
+    return sendJson(res,200,{...rec,device_workspace_key:key||rec.workspace_key,usedFallback});
+  }
+  if(req.method==='DELETE'&&pathname==='/api/admin/snapshot'){
+    if(session.role!=='owner')return sendError(res,403,'Owner access required.');
+    const snapKey=String(urlObj.searchParams.get('snapshotKey')||'').trim();
+    if(!snapKey)return sendError(res,400,'Missing snapshotKey');
+    await sb.deleteSnapshot(snapKey);
+    return sendJson(res,200,{deleted:true});
   }
   if(req.method==='PUT'&&pathname==='/api/admin/workspace/marks'){
     if(!session.canEdit&&session.role!=='owner')return sendError(res,403,'Your account is view-only.');

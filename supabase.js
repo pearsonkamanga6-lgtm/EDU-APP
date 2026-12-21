@@ -157,7 +157,17 @@ async function syncWorkspaceToSupabase(workspaceKey, db) {
       assessment_name: snap.assessment_name,
       data: db,
       updated_at: snap.submitted_at
-    }])
+    }, ...(snap.snapshot_key && snap.snapshot_key !== workspaceKey ? [{
+      workspace_key: snap.snapshot_key,
+      school_name: snap.school_name,
+      class_name: snap.class_name,
+      teacher_name: snap.teacher_name,
+      term: snap.term,
+      academic_year: snap.academic_year,
+      assessment_name: snap.assessment_name,
+      data: db,
+      updated_at: snap.submitted_at
+    }] : [])])
   });
   await sbFetch('edusend_class_snapshots?on_conflict=snapshot_key', {
     method: 'POST',
@@ -230,6 +240,15 @@ async function deleteGuidanceUser(id) {
   return await sbFetch(`edusend_guidance_users?id=eq.${encodeURIComponent(id)}`, { method: 'DELETE' });
 }
 
+async function deleteSnapshot(snapshotKey) {
+  if (!supabaseEnabled() || !snapshotKey) return false;
+  await sbFetch(`edusend_class_snapshots?snapshot_key=eq.${encodeURIComponent(snapshotKey)}`, { method: 'DELETE' });
+  if (snapshotKey.includes('|')) {
+    await sbFetch(`edusend_workspaces?workspace_key=eq.${encodeURIComponent(snapshotKey)}`, { method: 'DELETE' });
+  }
+  return true;
+}
+
 module.exports = {
   supabaseEnabled,
   ownerConfigured,
@@ -242,5 +261,6 @@ module.exports = {
   getWorkspaceRecord,
   listGuidanceUsers,
   upsertGuidanceUser,
-  deleteGuidanceUser
+  deleteGuidanceUser,
+  deleteSnapshot
 };

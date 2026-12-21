@@ -236,10 +236,11 @@ function renderOverview(tabsHtml){
           <span class="pill repeat">Repeat: ${r.repeat_count}</span>
         </div>
         <div class="act-row" style="flex-wrap:wrap">
-          <button class="btn primary" onclick="openWorkspace('${ek}')">${session.canEdit?'Open':'View'}</button>
+          <button class="btn primary" onclick="openWorkspace('${ek}','${encodeURIComponent(r.snapshot_key||'')}','${esc(r.class_name||'')}')">${session.canEdit?'Open':'View'}</button>
           ${session.canEdit?`<button class="btn restore" onclick="restoreDataToPhone('${ek}','${esc(r.class_name||'Class')}','${esc(r.teacher_name||'Teacher')}')" title="Restore data back to teacher's phone">Restore Data</button>`:''}
           <button class="btn ghost" onclick="downloadBackup('${ek}')" title="Download backup JSON">Backup</button>
           <button class="btn wa" onclick="sendToTeacherWhatsApp('${ek}')" title="Send instructions via WhatsApp">WhatsApp</button>
+          ${session.role==='owner'?`<button class="btn danger" onclick="deleteSnapshotCard('${encodeURIComponent(r.snapshot_key||'')}','${esc(r.class_name||'Untitled class')}','${esc(r.teacher_name||'')}')" title="Remove test or unofficial data">Delete</button>`:''}
         </div>
       </div>`;
     }).join('')||'<p class="muted">No matching classes found.</p>';
@@ -371,11 +372,24 @@ window.downloadAllProcessedPdfs=async onlyDone=>{
   }catch(e){alert('PDF error: '+e.message);}
 };
 
-window.openWorkspace=async encodedKey=>{
+window.deleteSnapshotCard=async (encodedSnapKey, classLabel, teacherLabel)=>{
+  const snapKey=decodeURIComponent(encodedSnapKey);
+  if(!snapKey){alert('Missing snapshot ID.');return;}
+  if(!confirm(`Remove "${classLabel}"${teacherLabel?' ('+teacherLabel+')':''} from the Admin portal? This only removes this card from Admin/Guidance reports.`))return;
+  try{
+    await api('/api/admin/snapshot?snapshotKey='+encodeURIComponent(snapKey),{method:'DELETE'});
+    loadDashboard();
+  }catch(err){alert('Could not delete: '+err.message);}
+};
+
+window.openWorkspace=async (encodedKey, encodedSnapKey='', expectedClass='')=>{
   const key=decodeURIComponent(encodedKey);
+  const snapKey=encodedSnapKey?decodeURIComponent(encodedSnapKey):'';
   app.innerHTML='<div class="card">Loading class report data…</div>';
   try{
-    const rec=await api('/api/admin/workspace?key='+encodeURIComponent(key));
+    const q='key='+encodeURIComponent(key)+(snapKey?'&snapshotKey='+encodeURIComponent(snapKey):'');
+    const rec=await api('/api/admin/workspace?'+q);
+    rec._expectedClass=expectedClass;
     renderWorkspace(rec);
   }catch(err){
     app.innerHTML=`<div class="card"><div class="err">${esc(err.message)}</div><button class="btn ghost" onclick="loadDashboard()">← Back</button></div>`;
@@ -392,7 +406,10 @@ function renderWorkspace(rec){
   const marks=db.marks||{};
   const isPromo=String(cls.term||'').trim()==='Term 3'&&String(assessment.name||'').trim()==='End of Term Test';
   const ro=!session.canEdit;
-  const ek=encodeURIComponent(rec.workspace_key);
+  const ek=encodeURIComponent(rec.device_workspace_key||rec.workspace_key);
+  const actualCls=String(cls.name||'').trim().toLowerCase();
+  const expCls=String(rec._expectedClass||'').trim().toLowerCase();
+  const mismatch=rec.usedFallback&&expCls&&actualCls!==expCls;
 
   const headCols=subjects.map(s=>`<th>${esc(s.name)}</th>`).join('');
   const bodyRows=pupils.map(p=>{
@@ -433,6 +450,7 @@ function renderWorkspace(rec){
         ${ro?'':`<button class="btn primary" id="saveMarksBtn">Save Mark Changes</button>`}
       </div>
     </div>
+    ${mismatch?`<div style="background:#fef2f2;color:#991b1b;border:1px solid #fecaca;padding:10px 12px;border-radius:10px;margin-bottom:10px;font-size:13px"><b>Note:</b> This older <b>${esc(rec._expectedClass)}</b> card shared the same test browser with another class before per-class backup was enabled, so the saved browser data currently shows <b>${esc(cls.name||'Untitled class')}</b>. You can remove old test cards with <b>Delete</b> on the Admin screen.</div>`:''}
     ${ro?'<div class="muted" style="background:#fff7ed;border:1px solid #fed7aa;padding:8px 10px;border-radius:10px;margin-bottom:10px">Your account is <b>View only</b>. Ask the Owner if you need edit access.</div>':''}
     <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px" id="wsFilter">
       <button type="button" class="btn primary" style="padding:5px 11px;font-size:12px" data-wf="all">All Pupils (${pupils.length})</button>
