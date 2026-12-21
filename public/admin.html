@@ -320,6 +320,64 @@ function drawAdminReportPage(doc,db,cls,assessment,subjects,p){
   doc.text('Generated from EduSend Admin Portal',14,288);
 }
 let currentRec=null;
+
+window.viewPupilReport=pid=>{
+  if(!currentRec)return;
+  const db=currentRec.data||{},cls=(db.classes||[])[0]||{};
+  const assessment=(db.assessments||[]).find(a=>a.id===cls.activeAssessmentId)||(db.assessments||[])[0]||{};
+  const subjects=(db.subjects||[]).filter(s=>s.classId===cls.id&&s.active!==false);
+  const marks=db.marks||{},isCBC=cls.gradingSystem==='CBC';
+  const isPromo=String(cls.term||'').trim()==='Term 3'&&String(assessment.name||'').trim()==='End of Term Test';
+  const p=(db.pupils||[]).find(x=>x.id===pid);if(!p)return;
+  let sum=0,entered=0,passed=0,checked=0;
+  const rowsHtml=subjects.map(s=>{
+    const raw=marks[`${assessment.id}:${p.id}:${s.id}`];
+    const absent=raw==='ABSENT';
+    const has=!absent&&raw!==null&&raw!==undefined&&raw!==''&&Number.isFinite(Number(raw));
+    if(absent||has)checked++;
+    let mTxt='—',gTxt='—',rTxt='PENDING';
+    if(absent){mTxt='ABSENT';rTxt='ABSENT / DID NOT WRITE';}
+    else if(has){const n=Number(raw);sum+=n;entered++;if(n>=40)passed++;const gr=adminGrade(isCBC,n);mTxt=String(n)+'%';gTxt=String(gr.g);rTxt=gr.r;}
+    return `<tr><td>${esc(s.name)}</td><td>${mTxt}</td><td>${gTxt}</td><td>${rTxt}</td></tr>`;
+  }).join('');
+  const avg=entered?(Math.round(sum/entered*10)/10)+'%':'—';
+  const complete=subjects.length>0&&checked===subjects.length;
+  const status=!complete?'Incomplete':isPromo?(passed>=4?`PROCEED (${passed}/${subjects.length} passed)`:`REPEAT (${passed}/${subjects.length} passed)`):`${passed}/${subjects.length} ≥40%`;
+  const comment=(p.comments&&p.comments[assessment.id])||p.classTeacherComment||'No comment recorded.';
+  const wrap=document.createElement('div');
+  wrap.className='modal-bg';
+  wrap.innerHTML=`<div class="modal-card" style="max-width:600px;max-height:90vh;overflow-y:auto">
+    <div style="background:var(--navy);color:#fff;padding:12px 14px;border-radius:10px;margin-bottom:12px">
+      <div style="font-size:15px;font-weight:800">${esc(cls.schoolName||'EduSend School')}</div>
+      <div style="font-size:12px;opacity:.9">${esc(assessment.name||'Assessment')} • ${esc(cls.term||'')} ${esc(cls.academicYear||'')} • ${esc(cls.name||'Class')}</div>
+    </div>
+    <div style="margin-bottom:10px">
+      <div style="font-size:15px;font-weight:800;color:var(--navy)">${esc(p.name)}</div>
+      <div class="muted">Sex: ${p.sex==='F'?'Female':p.sex==='M'?'Male':'—'} • Teacher: ${esc(cls.teacherName||'—')} • Grading: ${isCBC?'CBC':'OBC'}</div>
+    </div>
+    <div class="table-wrap" style="margin-bottom:12px"><table>
+      <thead><tr><th>Subject</th><th>Mark</th><th>Grade</th><th>Remark</th></tr></thead>
+      <tbody>${rowsHtml||'<tr><td colspan="4" class="muted">No subjects recorded.</td></tr>'}</tbody>
+    </table></div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;background:#f4f7fb;border-radius:10px;padding:10px 12px;margin-bottom:12px;font-size:13px;font-weight:700;color:var(--navy)">
+      <span>Average: ${avg}</span>
+      <span>Status: ${status}</span>
+    </div>
+    <div style="margin-bottom:14px">
+      <div style="font-size:12px;font-weight:700;color:#334155;margin-bottom:4px">Class Teacher Comment</div>
+      <div style="font-size:13px;background:#f8fafc;border:1px solid var(--line);border-radius:8px;padding:8px 10px">${esc(comment)}</div>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <button type="button" class="btn primary" onclick="downloadPupilPdf('${esc(p.id)}')">Download PDF</button>
+      <button type="button" class="btn wa" onclick="sendPupilReport('${esc(p.id)}')">Send Parent</button>
+      <button type="button" class="btn ghost" style="margin-left:auto" id="vrClose">Close</button>
+    </div>
+  </div>`;
+  document.body.appendChild(wrap);
+  wrap.querySelector('#vrClose').onclick=()=>wrap.remove();
+  wrap.onclick=e=>{if(e.target===wrap)wrap.remove();};
+};
+
 window.downloadPupilPdf=async pid=>{
   if(!currentRec)return;
   try{
@@ -428,7 +486,7 @@ function renderWorkspace(rec){
     const badge=!complete?'<span class="pill pending">Incomplete</span>':isPromo?(passed>=4?`<span class="pill proceed">Proceed (${passed}/${subjects.length})</span>`:`<span class="pill repeat">Repeat (${passed}/${subjects.length})</span>`):`<span class="pill proceed">${passed}/${subjects.length} ≥40%</span>`;
     const comment=(p.comments&&p.comments[assessment.id])||p.classTeacherComment||'';
     return `<tr data-done="${complete?'1':'0'}">
-      <td><b>${esc(p.name)}</b><br><span class="muted">${esc(p.sex==='F'?'Female':p.sex==='M'?'Male':'—')}</span><div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:6px"><button type="button" class="btn ghost" style="padding:4px 7px;font-size:11px" onclick="downloadPupilPdf('${esc(p.id)}')">PDF</button><button type="button" class="btn wa" style="padding:4px 7px;font-size:11px" onclick="sendPupilReport('${esc(p.id)}')">Send Parent</button></div></td>
+      <td><b>${esc(p.name)}</b><br><span class="muted">${esc(p.sex==='F'?'Female':p.sex==='M'?'Male':'—')}</span><div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:6px"><button type="button" class="btn primary" style="padding:4px 7px;font-size:11px" onclick="viewPupilReport('${esc(p.id)}')">View</button><button type="button" class="btn ghost" style="padding:4px 7px;font-size:11px" onclick="downloadPupilPdf('${esc(p.id)}')">PDF</button><button type="button" class="btn wa" style="padding:4px 7px;font-size:11px" onclick="sendPupilReport('${esc(p.id)}')">Send Parent</button></div></td>
       ${cells}
       <td>${badge}</td>
       <td style="min-width:220px"><textarea rows="2" ${ro?'disabled':''} data-cpid="${esc(p.id)}" style="font-size:12px">${esc(comment)}</textarea>${ro?'':`<button class="btn ghost" style="padding:4px 8px;font-size:11px;margin-top:4px" data-save-c="${esc(p.id)}">Save comment</button>`}</td>
