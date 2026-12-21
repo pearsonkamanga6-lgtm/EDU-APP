@@ -146,7 +146,7 @@
       if(!tag||tag===APP_VERSION)return;const ae=document.activeElement;if(state.saveTimer||(ae&&/INPUT|TEXTAREA|SELECT/.test(ae.tagName)))return;
       const key=`edusend_reloaded_${tag}`;
       try{if(sessionStorage.getItem(key)==='1')return;sessionStorage.setItem(key,'1');}catch{}
-      location.reload();
+      return;
     };
     const checkServerVersion=async()=>{
       if(!navigator.onLine)return;
@@ -175,7 +175,7 @@
     await requestPersistentStorage();
     await migrateLegacyRecoveries();
     setupUpdateWatcher();
-    state.me=await api('/api/class-data');
+    for(let _a=0;;_a++){try{state.me=await api('/api/class-data');break;}catch(_e){if(_a>=2)throw _e;await new Promise(r=>setTimeout(r,2500));}}
     if(navigator.onLine!==false)fetch('/api/sync-snapshot',{method:'POST',cache:'no-store'}).catch(()=>{});
     const mirror=await loadDeviceMirror(),recoveries=await loadDeviceRecoveries(1);
     const currentEmpty=!profileComplete()&&(state.me?.subjects?.length||0)===0&&(state.me?.pupils?.length||0)===0;
@@ -999,7 +999,7 @@
   }
 
   function scheduleSave(){const status=byId('saveState');if(status){status.textContent='Saving…';status.classList.add('saving');}clearTimeout(state.saveTimer);state.saveTimer=setTimeout(saveResults,700);}
-  async function saveResults(){const inputs=[...document.querySelectorAll('.mark-box')];if(!inputs.length)return;const rows=inputs.map(x=>({pupilId:x.dataset.pupil,subjectId:x.dataset.subject,mark:x.value===''?(x.dataset.status==='ABSENT'?'ABSENT':null):Number(x.value)}));try{await api('/api/results',{method:'PUT',body:{rows}});const status=byId('saveState');if(status){status.textContent='✓ Saved';status.classList.remove('saving');}}catch(e){const status=byId('saveState');if(status){status.textContent='Not saved';status.classList.remove('saving');}toast(e.message,true);}}
+  async function saveResults(){state.saveTimer=null;const inputs=[...document.querySelectorAll('.mark-box')];if(!inputs.length)return;const rows=inputs.map(x=>({pupilId:x.dataset.pupil,subjectId:x.dataset.subject,mark:x.value===''?(x.dataset.status==='ABSENT'?'ABSENT':null):Number(x.value)}));try{await api('/api/results',{method:'PUT',body:{rows}});const status=byId('saveState');if(status){status.textContent='✓ Saved';status.classList.remove('saving');}}catch(e){const status=byId('saveState');if(status){status.textContent='Not saved';status.classList.remove('saving');}toast(e.message,true);}}
 
   function gradeOBC(mark){const n=Number(mark);return n>=75?1:n>=70?2:n>=65?3:n>=60?4:n>=55?5:n>=50?6:n>=45?7:n>=40?8:9;}
   function remarkOBC(g){return g===1?'EXCELLENT':g===2?'VERY GOOD':g<=4?'GOOD':g<=6?'SATISFACTORY':g<=8?'FAIR':'FAIL';}

@@ -133,38 +133,17 @@ window.sendToTeacherWhatsApp=async encodedKey=>{
 window.restoreDataToPhone=async (encodedKey, classLabel, teacherLabel)=>{
   const key=decodeURIComponent(encodedKey);
   try{
-    const r=await api('/api/admin/restore-link',{method:'POST',body:JSON.stringify({workspaceKey:key})});
-    const fullUrl=location.origin+r.url;
-    const msg=[
-      `Hello ${teacherLabel||'Teacher'},`,
-      `Your EduSend class data for ${classLabel||'your class'} has been restored.`,
-      `Tap this link on your phone (Chrome or Safari) to load all your pupils, marks, and comments back right now:`,
-      fullUrl,
-      `(This link stays valid for 24 hours.)`
-    ].join('\n');
-    const waUrl='https://wa.me/?text='+encodeURIComponent(msg);
-    const wrap=document.createElement('div');
-    wrap.className='modal-bg';
-    wrap.innerHTML=`<div class="modal-card">
-      <h3 style="margin:0 0 8px;color:var(--navy)">Data Restored</h3>
-      <p class="muted" style="margin:0 0 12px;line-height:1.45"><b>${esc(classLabel||'Class')}</b> (${esc(teacherLabel||'Teacher')}) has been refreshed on the server. Their original phone will load it automatically on next open.</p>
-      <p class="muted" style="margin:0 0 6px"><b>If they switched phones or lost their browser data</b>, send them this 1-tap Restore Link (valid 24 hours):</p>
-      <input id="rlInput" readonly value="${esc(fullUrl)}" style="font-size:12px;margin-bottom:10px">
-      <div style="display:flex;gap:8px;flex-wrap:wrap">
-        <button class="btn ghost" id="rlCopy">Copy Link</button>
-        <a class="btn wa" style="text-decoration:none;display:inline-flex;align-items:center" href="${waUrl}" target="_blank" rel="noopener">Send via WhatsApp</a>
-        <button class="btn primary" style="margin-left:auto" id="rlClose">Done</button>
-      </div>
-      <div id="rlMsg" class="ok" style="min-height:18px"></div>
-    </div>`;
-    document.body.appendChild(wrap);
-    wrap.querySelector('#rlClose').onclick=()=>wrap.remove();
-    wrap.onclick=e=>{if(e.target===wrap)wrap.remove();};
-    wrap.querySelector('#rlCopy').onclick=async()=>{
-      try{await navigator.clipboard.writeText(fullUrl);wrap.querySelector('#rlMsg').textContent='Link copied!';}
-      catch{wrap.querySelector('#rlInput').select();wrap.querySelector('#rlMsg').textContent='Select & copy the link above.';}
-    };
-  }catch(err){alert('Could not create restore link: '+err.message);}
+    await api('/api/admin/restore-link',{method:'POST',body:JSON.stringify({workspaceKey:key})});
+    let banner=document.getElementById('adminRestoreBanner');
+    if(!banner){
+      banner=document.createElement('div');
+      banner.id='adminRestoreBanner';
+      banner.style.cssText='background:#ecfdf3;color:#166534;border:1px solid #bbf7d0;border-radius:12px;padding:12px 14px;margin:0 0 12px;font-size:13px;font-weight:700;display:flex;justify-content:space-between;align-items:center;gap:10px';
+      app.prepend(banner);
+    }
+    banner.innerHTML=`<span>✓ Restored <b>${esc(classLabel||'Class')}</b> (${esc(teacherLabel||'Teacher')}). Their phone will load all saved pupils and marks automatically when they open EduSend.</span><button type="button" class="btn ghost" style="padding:4px 10px;font-size:12px" onclick="this.parentElement.remove()">OK</button>`;
+    window.scrollTo({top:0,behavior:'smooth'});
+  }catch(err){alert('Could not restore data: '+err.message);}
 };
 
 function renderLogin(msg=''){
