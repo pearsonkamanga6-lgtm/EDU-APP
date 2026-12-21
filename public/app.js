@@ -1,5 +1,5 @@
 (() => {
-  const APP_VERSION='3.1.15';
+  const APP_VERSION='3.1.17';
   const app=document.getElementById('app');
   const state={me:null,page:'home',saveTimer:null,recoveryTimer:null,mirrorTimer:null,recoveryBusy:false,mirrorBusy:false};
   const esc=s=>String(s??'').replace(/[&<>'"]/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[ch]));
@@ -137,9 +137,44 @@
     const submit=async()=>{const code=String(input.value||'').trim().toUpperCase();if(!code){err.textContent='Enter the activation code.';return;}btn.disabled=true;btn.textContent='Checking…';err.textContent='';try{const res=await fetch('/api/activate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code}),cache:'no-store'});const data=await res.json().catch(()=>({}));if(!res.ok)throw new Error(data.error||'Activation failed');await bootstrapUnlocked();}catch(e){err.textContent=e.message||'Invalid activation code';btn.disabled=false;btn.textContent='Unlock EduSend';}};
     btn.onclick=submit;input.addEventListener('keydown',e=>{if(e.key==='Enter')submit();});setTimeout(()=>input.focus(),100);
   }
+  let updateWatcherStarted=false;
+  function setupUpdateWatcher(){
+    if(updateWatcherStarted)return;
+    updateWatcherStarted=true;
+    const reloadOnce=nextVersion=>{
+      const tag=String(nextVersion||'').trim();
+      if(!tag||tag===APP_VERSION)return;
+      const key=`edusend_reloaded_${tag}`;
+      try{if(sessionStorage.getItem(key)==='1')return;sessionStorage.setItem(key,'1');}catch{}
+      location.reload();
+    };
+    const checkServerVersion=async()=>{
+      if(!navigator.onLine)return;
+      try{
+        const res=await fetch(`/api/version?t=${Date.now()}`,{cache:'no-store'});
+        if(!res.ok)return;
+        const data=await res.json().catch(()=>({}));
+        const remote=String(data?.version||'').trim();
+        if(remote&&remote!==APP_VERSION){
+          if('caches' in window){const keys=await caches.keys();await Promise.all(keys.filter(k=>k.startsWith('edusend-')).map(k=>caches.delete(k)));}
+          if('serviceWorker' in navigator){const regs=await navigator.serviceWorker.getRegistrations();await Promise.all(regs.map(r=>r.update().catch(()=>{})));}
+          reloadOnce(remote);
+        }
+      }catch{}
+    };
+    if('serviceWorker' in navigator){
+      navigator.serviceWorker.addEventListener('message',e=>{
+        if(e.data?.type==='EDUSEND_UPDATED'&&e.data?.version&&e.data.version!==APP_VERSION)reloadOnce(e.data.version);
+      });
+    }
+    document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')checkServerVersion();});
+    setTimeout(checkServerVersion,1500);
+    setInterval(checkServerVersion,5*60*1000);
+  }
   async function bootstrapUnlocked(){
     await requestPersistentStorage();
     await migrateLegacyRecoveries();
+    setupUpdateWatcher();
     state.me=await api('/api/class-data');
     const mirror=await loadDeviceMirror(),recoveries=await loadDeviceRecoveries(1);
     const currentEmpty=!profileComplete()&&(state.me?.subjects?.length||0)===0&&(state.me?.pupils?.length||0)===0;
@@ -997,6 +1032,12 @@
     return shown||'—';
   }
 
+  function promotionDecision(d,m){
+    if(String(d?.class?.term||'').trim()!=='Term 3'||String(d?.assessment?.name||'').trim()!=='End of Term Test')return null;
+    if(!m?.summary?.complete)return null;
+    const passed=m.rows.filter(r=>r.status==='mark'&&Number(r.mark)>=40).length;
+    return{passed,total:m.summary.total,label:passed>=4?'Proceed to next grade':'Fail, repeat',proceed:passed>=4};
+  }
   function pronouns(sex){const s=String(sex||'').toUpperCase();if(s==='F')return{subj:'She',subjL:'she',obj:'her'};if(s==='M')return{subj:'He',subjL:'he',obj:'him'};return{subj:'The learner',subjL:'the learner',obj:'the learner'};}
   function smartLocalComment(d,p,m){
     const entered=m.rows.filter(x=>x.status==='mark'),pr=pronouns(p.sex),name=p.name||'This pupil',assessment=d.assessment.name,boarding=d.class?.schoolType==='BOARDING',endTerm=assessment==='End of Term Test',mockExam=/Mock Exam$/i.test(assessment),calendar=schoolCalendarLabel(d),reopen=d.assessment?.schoolDateType==='OPENS'&&d.assessment?.schoolDate?formatStoredDate(d.assessment.schoolDate):'';
@@ -1013,6 +1054,8 @@
     else if(endTerm)text+=`During the holiday, please continue encouraging ${pr.obj} to keep a balanced revision routine, correct mistakes from this assessment and prepare steadily for the next term. `;
     else text+=`Please continue supporting regular home revision, discussion of schoolwork and timely attention to the weaker subjects before the next assessment. `;
     if(calendar)text+=`${calendar}. `;
+    const promo=promotionDecision(d,m);
+    if(promo)text+=`Promotion decision: ${promo.label} (${promo.passed} subject${promo.passed===1?'':'s'} at 40% or above). `;
     text+=`Continued encouragement from both home and school can help strengthen the next result.`;
     return text;
   }
@@ -1027,13 +1070,14 @@
 
   function displayDate(){return new Date().toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric'});}
   function reportHtml(d,p){
-    const m=reportModel(d,p),pos=overallPosition(d,p),year=d.class?.academicYear||new Date().getFullYear(),comment=teacherComment(d,p,m),calendarDate=formatStoredDate(d.assessment?.schoolDate),calendarTitle=d.assessment?.schoolDateType==='CLOSES'?'SCHOOL CLOSES ON:':'SCHOOL OPENS ON:';
+    const m=reportModel(d,p),pos=overallPosition(d,p),promo=promotionDecision(d,m),year=d.class?.academicYear||new Date().getFullYear(),comment=teacherComment(d,p,m),calendarDate=formatStoredDate(d.assessment?.schoolDate),calendarTitle=d.assessment?.schoolDateType==='CLOSES'?'SCHOOL CLOSES ON:':'SCHOOL OPENS ON:';
     return `<div class="report-sheet report-v21">
       <div class="report-head old-report-head"><div class="republic">REPUBLIC OF ZAMBIA</div><div class="ministry">MINISTRY OF EDUCATION</div><h2>${esc(String(d.class.schoolName||'').toUpperCase())}</h2><h3>PUPIL'S PROGRESS REPORT</h3></div>
       ${!m.summary.complete?'<div class="incomplete old-incomplete">INCOMPLETE REPORT — SOME RESULTS PENDING</div>':''}
       <div class="old-meta-box"><div><b>NAME:</b><span>${esc(String(p.name||'').toUpperCase())}</span><b>CLASS:</b><span>${esc(d.class.name)}</span><b>SEX:</b><span>${esc(p.sex==='F'?'Female':p.sex==='M'?'Male':'—')}</span><b>TERM:</b><span>${esc(d.class?.term||'—')}</span><b>DATE:</b><span>${esc(displayDate())}</span></div><div><b>YEAR:</b><span>${esc(year)}</span><b>EXAM NO:</b><span>${esc(p.examNo||'—')}</span><b>ASSESSMENT:</b><span>${esc(d.assessment.name)}</span><b>OVERALL POS:</b><span>${esc(pos)}</span><b>GRADING:</b><span>${esc(d.class.gradingSystem)}</span></div>${calendarDate?`<div class="school-calendar-meta"><b>${esc(calendarTitle)}</b><span>${esc(calendarDate)}</span></div>`:''}</div>
       <div class="report-table-wrap"><table class="report-table old-report-table"><thead><tr><th>SUBJECT</th><th>TOTAL SAT</th><th>MARK (%)</th><th>GRADE</th><th>PTS</th><th>AV</th><th>COMMENT</th></tr></thead><tbody>${m.rows.map((r,i)=>`<tr class="${i%2?'alt':''}"><td>${esc(String(r.subject).toUpperCase())}</td><td>${r.totalSat}</td><td class="grade-mark">${r.status==='absent'?'ABS':(r.mark??'—')}</td><td class="grade-mark">${r.grade??'—'}</td><td>${r.points??'—'}</td><td>${r.average??'—'}</td><td>${esc(r.remark)}</td></tr>`).join('')}</tbody></table></div>
       <div class="old-summary">${!m.summary.complete?`RESULT STATUS: <b>INCOMPLETE (${m.summary.completedCount}/${m.summary.total} subjects checked)</b>`:d.class.gradingSystem==='CBC'?`OVERALL AVERAGE: <b>${m.summary.average}%</b><span>SAT: <b>${m.summary.sat}/${m.summary.total}</b> • CBC AVG GRADE: <b>Grade ${m.summary.averageGrade} — ${esc(remarkCBC(m.summary.averageGrade))}</b></span>`:m.summary.best6Count>=6?`TOTAL MARKS (Best 6): <b>${m.summary.best6}/600</b><span>SAT: <b>${m.summary.sat}/${m.summary.total}</b> • POINTS: <b>${m.summary.points}</b> • DIVISION: <b>${esc(m.summary.division)}</b></span>`:`TOTAL MARKS (${m.summary.best6Count} subjects): <b>${m.summary.best6}</b><span>GRADE POINTS: <b>${m.summary.points}</b> • DIVISION: <b>Pending until 6 subjects</b></span>`}</div>
+      ${promo?`<div class="old-comment" style="margin-top:6px;padding:7px 10px;border-left:4px solid ${promo.proceed?'#16a34a':'#d22626'};background:${promo.proceed?'#ecfdf3':'#fef2f2'};color:${promo.proceed?'#166534':'#991b1b'};"><b>PROMOTION STATUS:</b> ${esc(promo.label)} (${promo.passed} subject${promo.passed===1?'':'s'} at 40% or above)</div>`:''}
       <div class="old-comment"><b>Class Teacher's Comment:</b><p>${esc(comment)}</p></div>
       <div class="old-signatures"><div><span>${esc(d.class?.teacherName||d.user?.name||'')}</span><i></i><small>Class Teacher${d.class?.teacherPhone?` • ${esc(d.class.teacherPhone)}`:''}</small></div><div><span>&nbsp;</span><i></i><small>Date</small></div></div>
       <div class="report-footer">EduSend • ${esc(d.class.gradingSystem)} grading</div>
@@ -1079,7 +1123,9 @@
     if(!m.summary.complete)doc.text(`RESULT STATUS: INCOMPLETE (${m.summary.completedCount}/${m.summary.total} subjects checked)`,12,y);
     else if(d.class.gradingSystem==='CBC'){doc.text(`OVERALL AVERAGE: ${m.summary.average}%   SAT: ${m.summary.sat}/${m.summary.total}`,12,y);const rightText=`CBC AVG GRADE: Grade ${m.summary.averageGrade} - ${remarkCBC(m.summary.averageGrade)}`;doc.text(rightText,198-doc.getTextWidth(rightText),y);}
     else if(m.summary.best6Count>=6){doc.text(`TOTAL MARKS (Best 6): ${m.summary.best6} / 600   SAT: ${m.summary.sat}/${m.summary.total}`,12,y);const rightText=`POINTS: ${m.summary.points}   DIVISION: ${m.summary.division}`;doc.text(rightText,198-doc.getTextWidth(rightText),y);}else{doc.text(`TOTAL MARKS (${m.summary.best6Count} subjects): ${m.summary.best6}`,12,y);const rightText=`POINTS: ${m.summary.points}   DIVISION: PENDING`;doc.text(rightText,198-doc.getTextWidth(rightText),y);}
-    y+=7;doc.setDrawColor(180);doc.line(12,y,198,y);y+=6;doc.setFont('helvetica','bold');doc.setFontSize(9);doc.text("Class Teacher's Comment:",12,y);y+=5;doc.setFont('helvetica','normal');doc.setFontSize(8.6);const lines=doc.splitTextToSize(teacherComment(d,p,m),186);doc.text(lines.slice(0,13),12,y);y+=Math.min(lines.length,13)*4+5;
+    const promo=promotionDecision(d,m);
+    if(promo){y+=6;doc.setFillColor(...(promo.proceed?[236,253,243]:[254,242,242]));doc.setDrawColor(...(promo.proceed?green:red));doc.rect(12,y-4,186,7,'FD');doc.setFont('helvetica','bold');doc.setFontSize(8.8);doc.setTextColor(...(promo.proceed?[22,101,52]:[153,27,27]));doc.text(`PROMOTION STATUS: ${promo.label} (${promo.passed} subject${promo.passed===1?'':'s'} at 40% or above)`,15,y+0.8);doc.setTextColor(0);doc.setDrawColor(0);y+=2;}
+    y+=7;doc.setDrawColor(180);doc.line(12,y,198,y);y+=6;doc.setFont('helvetica','bold');doc.setFontSize(9);doc.text("Class Teacher's Comment:",12,y);y+=5;doc.setFont('helvetica','normal');doc.setFontSize(8.6);const maxCommentLines=promo?11:13;const lines=doc.splitTextToSize(teacherComment(d,p,m),186);doc.text(lines.slice(0,maxCommentLines),12,y);y+=Math.min(lines.length,maxCommentLines)*4+5;
     doc.setFontSize(8);doc.text(String(d.class?.teacherName||d.user?.name||''),15,Math.min(y,257));if(d.class?.teacherPhone){doc.setFontSize(7.2);doc.setTextColor(80);doc.text(String(d.class.teacherPhone),15,Math.min(y+3.5,260));doc.setTextColor(0);}const sy=Math.min(y+6,263);doc.setDrawColor(0);doc.line(15,sy,78,sy);doc.line(120,sy,180,sy);doc.text('Class Teacher',15,sy+4);doc.text('Date',120,sy+4);
     doc.setFontSize(7.5);doc.setTextColor(80);doc.text(`EduSend • ${d.class.gradingSystem} • ${pageNo}`,198,280,{align:'right'});
   }

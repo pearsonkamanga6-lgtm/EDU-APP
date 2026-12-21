@@ -6,7 +6,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { URL } = require('url');
 
-const APP_VERSION = '3.1.16';
+const APP_VERSION = '3.1.17';
 const ROOT = __dirname;
 const PUBLIC_DIR = path.join(ROOT, 'public');
 const DATA_DIR = process.env.EDUSEND_DATA_DIR || path.join(ROOT, 'data');
@@ -219,6 +219,13 @@ function pronouns(sex){const s=String(sex||'').toUpperCase();if(s==='F')return{s
 function humanDate(value){if(!/^\d{4}-\d{2}-\d{2}$/.test(String(value||'')))return'';const[y,m,d]=String(value).split('-').map(Number);return new Date(y,m-1,d).toLocaleDateString('en-GB',{day:'numeric',month:'long',year:'numeric'});}
 function schoolCalendarText(a){if(!a?.schoolDateType||!a?.schoolDate)return'';return `School ${a.schoolDateType==='OPENS'?'opens':'closes'} on ${humanDate(a.schoolDate)}`;}
 
+function promotionDecision(term,assessmentName,rows,summary){
+  if(String(term||'').trim()!=='Term 3'||String(assessmentName||'').trim()!=='End of Term Test')return null;
+  if(!summary?.complete)return null;
+  const passed=(rows||[]).filter(r=>r.status==='mark'&&Number(r.mark)>=40).length;
+  return{passed,total:summary.total,label:passed>=4?'Proceed to next grade':'Fail, repeat',proceed:passed>=4};
+}
+
 function pupilReportSnapshot(db,user,pupil){
   const c=ctx(db),cls=c.userClass(user.id),assessment=c.userAssessment(user.id);if(!cls||!assessment)return null;
   const subjects=c.classSubjects(cls.id),isCBC=cls.gradingSystem==='CBC';
@@ -227,7 +234,8 @@ function pupilReportSnapshot(db,user,pupil){
   if(entered.length)summary.average=Math.round(entered.reduce((n,x)=>n+x.mark,0)/entered.length*10)/10;
   if(!isCBC&&entered.length){const best=[...entered].sort((a,b)=>b.mark-a.mark).slice(0,6);summary.best6Count=best.length;summary.best6=best.reduce((n,x)=>n+x.mark,0);summary.points=best.reduce((n,x)=>n+x.grade,0);if(best.length>=6)summary.division=summary.points<=12?'I':summary.points<=17?'II':summary.points<=24?'III':summary.points<=35?'IV':'FAIL';}
   if(isCBC&&entered.length)summary.averageGrade=gradeCBC(summary.average);
-  return{school:cls.schoolName,schoolType:cls.schoolType||'',className:cls.name,term:cls.term,academicYear:cls.academicYear,assessment:assessment.name,schoolDateType:assessment.schoolDateType||'',schoolDate:assessment.schoolDate||'',schoolCalendar:schoolCalendarText(assessment),gradingSystem:cls.gradingSystem,pupil:{name:pupil.name,firstName:pupil.firstName,surname:pupil.surname,sex:pupil.sex,examNo:pupil.examNo},rows,summary,strongest,weakest,missing:rows.filter(r=>r.status==='pending').map(r=>r.subject),absent:rows.filter(r=>r.status==='absent').map(r=>r.subject)};
+  const promotion=promotionDecision(cls.term,assessment.name,rows,summary);
+  return{school:cls.schoolName,schoolType:cls.schoolType||'',className:cls.name,term:cls.term,academicYear:cls.academicYear,assessment:assessment.name,schoolDateType:assessment.schoolDateType||'',schoolDate:assessment.schoolDate||'',schoolCalendar:schoolCalendarText(assessment),gradingSystem:cls.gradingSystem,pupil:{name:pupil.name,firstName:pupil.firstName,surname:pupil.surname,sex:pupil.sex,examNo:pupil.examNo},rows,summary,promotion,strongest,weakest,missing:rows.filter(r=>r.status==='pending').map(r=>r.subject),absent:rows.filter(r=>r.status==='absent').map(r=>r.subject)};
 }
 
 function smartLocalComment(snapshot){
@@ -242,7 +250,7 @@ function smartLocalComment(snapshot){
   else if(boarding&&endTerm)text+=`As ${name} is now with you for the holiday, please continue encouraging ${pr.obj}, help ${pr.obj} maintain a simple revision routine and give particular attention to weaker subjects${snapshot.schoolDateType==='OPENS'&&snapshot.schoolDate?` before school reopens on ${humanDate(snapshot.schoolDate)}`:' before school reopens'}. `;
   else if(endTerm)text+=`During the holiday, please continue encouraging ${pr.obj} to keep a balanced revision routine, correct mistakes from this assessment and prepare steadily for the next term. `;
   else text+=`Please continue supporting regular home revision, discussion of schoolwork and timely attention to weaker subjects before the next assessment. `;
-  if(schoolCalendar)text+=`${schoolCalendar}. `;text+=`Continued encouragement from both home and school can help strengthen the next result.`;return text;
+  if(schoolCalendar)text+=`${schoolCalendar}. `;if(snapshot.promotion)text+=`Promotion decision: ${snapshot.promotion.label} (${snapshot.promotion.passed} subject${snapshot.promotion.passed===1?'':'s'} at 40% or above). `;text+=`Continued encouragement from both home and school can help strengthen the next result.`;return text;
 }
 
 function aiSystemPrompt(snapshot){
@@ -253,8 +261,9 @@ function aiSystemPrompt(snapshot){
   else if(endTerm)context='This is a day school and the End of Term Test. The learner is with the family during the holiday. Encourage balanced holiday revision and preparation for the next term.';
   else context='This is a day school. The learner normally returns home daily. Encourage appropriate home support, regular revision and discussion of schoolwork without inventing family circumstances.';
   if(mockExam)context+=` This is a Grade 12 ${snapshot.assessment}. Treat it as an examination-readiness assessment: advise the parent/guardian to encourage correction of examination weaknesses, past-paper practice, time management and focused preparation for the next examination, without inventing readiness facts.`;
+  const promoRule=snapshot.promotion?` This is Term 3 End of Term Test. Include the exact promotion decision: "${snapshot.promotion.label}" (${snapshot.promotion.passed} subject${snapshot.promotion.passed===1?'':'s'} at 40% or above).`:' Do NOT mention promotion, proceeding to the next grade, or repeating for this term/assessment.';
   const calendar=snapshot.schoolCalendar?` The report states: ${snapshot.schoolCalendar}. Use this date naturally when relevant, especially for holiday/reopening advice, but do not repeat it awkwardly.`:'';
-  return`You write class-teacher comments for Zambian school report forms. Produce one polished paragraph only, about 90-150 words. Make it natural, specific, parent-friendly, encouraging and professional. Analyse only the supplied pupil data: actual marks, strongest and weakest subjects, grading, Best 6/points/division when supplied, assessment, school type, genuinely missing marks and subjects marked absent. ${scale} ${context}${calendar} Never invent attendance, discipline, conduct, improvement/decline over time, family circumstances or personal qualities that are not present in the data. If results are incomplete, say so tactfully and do not invent missing marks. Give practical advice based on weaker entered subjects. Do not use bullets, markdown, headings or quotation marks.`;
+  return`You write class-teacher comments for Zambian school report forms. Produce one polished paragraph only, about 90-150 words. Make it natural, specific, parent-friendly, encouraging and professional. Analyse only the supplied pupil data: actual marks, strongest and weakest subjects, grading, Best 6/points/division when supplied, assessment, school type, genuinely missing marks and subjects marked absent. ${scale} ${context}${promoRule}${calendar} Never invent attendance, discipline, conduct, improvement/decline over time, family circumstances or personal qualities that are not present in the data. If results are incomplete, say so tactfully and do not invent missing marks. Give practical advice based on weaker entered subjects. Do not use bullets, markdown, headings or quotation marks.`;
 }
 async function generateOnlineComment(snapshot){if(!OPENAI_API_KEY)return null;const res=await fetch(OPENAI_API_URL,{method:'POST',headers:{'Content-Type':'application/json','Authorization':`Bearer ${OPENAI_API_KEY}`},body:JSON.stringify({model:OPENAI_MODEL,messages:[{role:'system',content:aiSystemPrompt(snapshot)},{role:'user',content:`Generate one class teacher comment for this report form.\n\nPupil data:\n${JSON.stringify(snapshot,null,2)}`}],temperature:.7,max_tokens:260})});const raw=await res.text();let data;try{data=JSON.parse(raw);}catch{data={raw};}if(!res.ok)throw new Error(data?.error?.message||raw.slice(0,240)||`AI request failed (${res.status})`);const content=data?.choices?.[0]?.message?.content;if(typeof content==='string'&&content.trim())return content.replace(/^['"\s]+|['"\s]+$/g,'').trim();if(typeof data?.output_text==='string'&&data.output_text.trim())return data.output_text.trim();return null;}
 
