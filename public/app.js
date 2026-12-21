@@ -1,5 +1,5 @@
 (() => {
-  const APP_VERSION='3.1.18';
+  const APP_VERSION='3.1.19';
   const app=document.getElementById('app');
   const state={me:null,page:'home',saveTimer:null,recoveryTimer:null,mirrorTimer:null,recoveryBusy:false,mirrorBusy:false};
   const esc=s=>String(s??'').replace(/[&<>'"]/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[ch]));
@@ -176,6 +176,7 @@
     await migrateLegacyRecoveries();
     setupUpdateWatcher();
     state.me=await api('/api/class-data');
+    if(navigator.onLine!==false)fetch('/api/sync-snapshot',{method:'POST',cache:'no-store'}).catch(()=>{});
     const mirror=await loadDeviceMirror(),recoveries=await loadDeviceRecoveries(1);
     const currentEmpty=!profileComplete()&&(state.me?.subjects?.length||0)===0&&(state.me?.pupils?.length||0)===0;
     const candidate=(mirror?.payload&&backupHasData(mirror.payload))?mirror:(recoveries[0]?.payload&&backupHasData(recoveries[0].payload)?recoveries[0]:null);
@@ -198,7 +199,7 @@
   function renderShell(){
     const d=state.me;
     const teacher=d?.class?.teacherName||d?.user?.name||'';
-    app.innerHTML=`<div class="shell"><header class="topbar"><div><div class="app-title-row"><div class="app-title">EduSend</div><span class="version-badge">v${APP_VERSION}</span></div><div class="subtle">${esc(d.class?.name||'My Class')}${teacher?` • ${esc(teacher)}`:''}</div></div></header><main id="content" class="content"></main><nav class="bottom-nav"><button data-nav="home">⌂<span>Home</span></button><button data-nav="pupils">👥<span>Pupils</span></button><button data-nav="results">✎<span>Results</span></button><button data-nav="reports">▤<span>Reports</span></button></nav></div>`;
+    app.innerHTML=`<div class="shell"><header class="topbar"><div><div class="app-title-row"><div class="app-title">EduSend</div><span class="version-badge">v${APP_VERSION}</span><a href="/admin" style="margin-left:auto;font-size:12px;color:#fff;opacity:.85;text-decoration:none;border:1px solid rgba(255,255,255,.35);padding:2px 8px;border-radius:999px">Admin</a></div><div class="subtle">${esc(d.class?.name||'My Class')}${teacher?` • ${esc(teacher)}`:''}</div></div></header><main id="content" class="content"></main><nav class="bottom-nav"><button data-nav="home">⌂<span>Home</span></button><button data-nav="pupils">👥<span>Pupils</span></button><button data-nav="results">✎<span>Results</span></button><button data-nav="reports">▤<span>Reports</span></button></nav></div>`;
     document.querySelectorAll('[data-nav]').forEach(b=>b.onclick=()=>navigate(b.dataset.nav));
   }
 

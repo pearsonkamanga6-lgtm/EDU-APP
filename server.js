@@ -5,8 +5,9 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { URL } = require('url');
+const sb = require('./supabase.js');
 
-const APP_VERSION = '3.1.18';
+const APP_VERSION = '3.1.19';
 const ROOT = __dirname;
 const PUBLIC_DIR = path.join(ROOT, 'public');
 const DATA_DIR = process.env.EDUSEND_DATA_DIR || path.join(ROOT, 'data');
@@ -372,10 +373,115 @@ async function workspaceApi(db,workspaceKey,req,urlObj){
   return{status:404,body:{error:'API endpoint not found'}};
 }
 
+
+function getAdminSession(req){
+  const auth=String(req.headers.authorization||'');
+  const token=auth.toLowerCase().startsWith('bearer ')?auth.slice(7).trim():'';
+  if(!token)return null;
+  return sb.verifyToken(token);
+}
+
+function triggerSupabaseSync(workspaceKey,db){
+  if(!sb.supabaseEnabled()||!workspaceKey||!db)return;
+  sb.syncWorkspaceToSupabase(workspaceKey,db).catch(err=>console.error('Supabase sync failed:',err.message));
+}
+
+async function handleAdminApi(req,res,urlObj){
+  const pathname=urlObj.pathname;
+  if(req.method==='POST'&&pathname==='/api/admin/login'){
+    const b=await readJson(req);
+    const user=await sb.authenticateAdmin(b.email,b.passcode);
+    if(!user)return sendError(res,401,'Invalid email or passcode.');
+    const token=sb.signToken({id:user.id||'',email:user.email,displayName:user.displayName,role:user.role,canEdit:Boolean(user.canEdit)});
+    return sendJson(res,200,{token,user});
+  }
+  const session=getAdminSession(req);
+  if(!session)return sendError(res,401,'Unauthorized');
+  if(req.method==='GET'&&pathname==='/api/admin/me'){
+    return sendJson(res,200,{user:{id:session.id||'',email:session.email,displayName:session.displayName,role:session.role,canEdit:Boolean(session.canEdit)}});
+  }
+  if(req.method==='GET'&&pathname==='/api/admin/overview'){
+    const snapshots=await sb.listSnapshots();
+    const totals=snapshots.reduce((acc,r)=>{
+      acc.totalClasses++;
+      acc.totalPupils+=Number(r.total_pupils||0);
+      acc.totalProceed+=Number(r.proceed_count||0);
+      acc.totalRepeat+=Number(r.repeat_count||0);
+      return acc;
+    },{totalClasses:0,totalPupils:0,totalProceed:0,totalRepeat:0});
+    return sendJson(res,200,{supabaseEnabled:sb.supabaseEnabled(),snapshots,totals});
+  }
+  if(req.method==='GET'&&pathname==='/api/admin/workspace'){
+    const key=String(urlObj.searchParams.get('key')||'').trim();
+    if(!key)return sendError(res,400,'Missing workspace key');
+    const rec=await sb.getWorkspaceRecord(key);
+    if(!rec)return sendError(res,404,'Workspace not found');
+    return sendJson(res,200,rec);
+  }
+  if(req.method==='PUT'&&pathname==='/api/admin/workspace/marks'){
+    if(!session.canEdit&&session.role!=='owner')return sendError(res,403,'Your account is view-only.');
+    const b=await readJson(req);
+    const key=String(b.workspaceKey||'').trim();
+    const assessmentId=String(b.assessmentId||'').trim();
+    const rows=Array.isArray(b.rows)?b.rows:[];
+    if(!key||!assessmentId)return sendError(res,400,'Missing workspaceKey or assessmentId');
+    const rec=await sb.getWorkspaceRecord(key);
+    if(!rec||!rec.data)return sendError(res,404,'Workspace not found');
+    const db=migrateDb(rec.data);
+    db.marks=db.marks||{};
+    for(const r of rows){
+      if(!r.pupilId||!r.subjectId)continue;
+      db.marks[`${assessmentId}:${r.pupilId}:${r.subjectId}`]=cleanMark(r.mark);
+    }
+    await sb.syncWorkspaceToSupabase(key,db);
+    try{const lf=localFileFor(key);if(fs.existsSync(lf))writeLocal(key,db);}catch{}
+    return sendJson(res,200,{saved:true,at:nowIso()});
+  }
+  if(req.method==='PUT'&&pathname==='/api/admin/workspace/comment'){
+    if(!session.canEdit&&session.role!=='owner')return sendError(res,403,'Your account is view-only.');
+    const b=await readJson(req);
+    const key=String(b.workspaceKey||'').trim();
+    const assessmentId=String(b.assessmentId||'').trim();
+    const pupilId=String(b.pupilId||'').trim();
+    const comment=String(b.comment||'').trim().slice(0,4000);
+    if(!key||!assessmentId||!pupilId)return sendError(res,400,'Missing required fields');
+    const rec=await sb.getWorkspaceRecord(key);
+    if(!rec||!rec.data)return sendError(res,404,'Workspace not found');
+    const db=migrateDb(rec.data);
+    const pupil=(db.pupils||[]).find(p=>p.id===pupilId);
+    if(!pupil)return sendError(res,404,'Pupil not found');
+    pupil.comments=pupil.comments&&typeof pupil.comments==='object'?pupil.comments:{};
+    pupil.comments[assessmentId]=comment;
+    pupil.classTeacherComment='';
+    await sb.syncWorkspaceToSupabase(key,db);
+    try{const lf=localFileFor(key);if(fs.existsSync(lf))writeLocal(key,db);}catch{}
+    return sendJson(res,200,{saved:true,at:nowIso()});
+  }
+  if(pathname.startsWith('/api/admin/guidance-users')){
+    if(session.role!=='owner')return sendError(res,403,'Owner access required.');
+    if(req.method==='GET'&&pathname==='/api/admin/guidance-users'){
+      const users=await sb.listGuidanceUsers();
+      return sendJson(res,200,{users});
+    }
+    if(req.method==='POST'&&pathname==='/api/admin/guidance-users'){
+      const b=await readJson(req);
+      const user=await sb.upsertGuidanceUser(b);
+      return sendJson(res,200,{user});
+    }
+    const delMatch=pathname.match(/^\/api\/admin\/guidance-users\/([^/]+)$/);
+    if(req.method==='DELETE'&&delMatch){
+      await sb.deleteGuidanceUser(decodeURIComponent(delMatch[1]));
+      return sendJson(res,200,{deleted:true});
+    }
+  }
+  return sendError(res,404,'Admin endpoint not found');
+}
+
 async function api(req,res,urlObj){
   const pathname=urlObj.pathname;
   if(req.method==='GET'&&pathname==='/api/version')return sendJson(res,200,{version:APP_VERSION,storage:storageMode});
-  if(req.method==='GET'&&pathname==='/api/health')return sendJson(res,200,{ok:true,version:APP_VERSION,storage:storageMode});
+  if(req.method==='GET'&&pathname==='/api/health')return sendJson(res,200,{ok:true,version:APP_VERSION,storage:storageMode,supabase:sb.supabaseEnabled()});
+  if(pathname.startsWith('/api/admin/'))return handleAdminApi(req,res,urlObj);
   const workspaceKey=workspaceKeyFor(req,res);
   if(req.method==='GET'&&pathname==='/api/activation/status')return sendJson(res,200,{activated:true,version:APP_VERSION});
   if(req.method==='POST'&&pathname==='/api/activate')return sendJson(res,200,{activated:true,version:APP_VERSION,message:'Activation codes are disabled in this paid release.'});
@@ -385,14 +491,16 @@ async function api(req,res,urlObj){
     const fallback=smartLocalComment(snap);if(!OPENAI_API_KEY)return sendJson(res,200,{comment:fallback,source:'smart-local',message:'Online AI is not configured on the server. Smart Local comment generated.'});
     try{const comment=await generateOnlineComment(snap);return sendJson(res,200,{comment:comment||fallback,source:comment?'online-ai':'smart-local',message:comment?`AI comment generated with ${OPENAI_MODEL}.`:'AI returned no text. Smart Local comment generated.'});}catch(err){console.error('AI comment failed:',err.message);return sendJson(res,200,{comment:fallback,source:'smart-local',message:'Online AI was unavailable. Smart Local comment generated instead.'});}
   }
-  if(req.method==='POST'&&pathname==='/api/recovery/restore'){const b=await readJson(req);const current=readLocal(workspaceKey);writeRecoverySnapshot(workspaceKey,current,'Before restoring an older version',true);const restored=readRecoverySnapshot(workspaceKey,b.snapshotId);writeLocal(workspaceKey,restored);const c=ctx(restored),user=c.standaloneUser();return sendJson(res,200,{restored:true,state:stateForUser(restored,user,workspaceKey)});}
+  if(req.method==='POST'&&pathname==='/api/sync-snapshot'){const db=readLocal(workspaceKey);if(!sb.supabaseEnabled())return sendJson(res,200,{synced:false,reason:'Supabase not configured'});const synced=await sb.syncWorkspaceToSupabase(workspaceKey,db);return sendJson(res,200,{synced});}
+  if(req.method==='POST'&&pathname==='/api/recovery/restore'){const b=await readJson(req);const current=readLocal(workspaceKey);writeRecoverySnapshot(workspaceKey,current,'Before restoring an older version',true);const restored=readRecoverySnapshot(workspaceKey,b.snapshotId);writeLocal(workspaceKey,restored);triggerSupabaseSync(workspaceKey,restored);const c=ctx(restored),user=c.standaloneUser();return sendJson(res,200,{restored:true,state:stateForUser(restored,user,workspaceKey)});}
   if(req.method!=='GET'){const current=readLocal(workspaceKey);const force=req.method==='DELETE'||pathname==='/api/restore';writeRecoverySnapshot(workspaceKey,current,force?'Before deletion or restore':'Automatic recovery',force);}
-  const result=await withWorkspace(workspaceKey,db=>workspaceApi(db,workspaceKey,req,urlObj));return sendJson(res,result.status,result.body);
+  const result=await withWorkspace(workspaceKey,async db=>{const r=await workspaceApi(db,workspaceKey,req,urlObj);if(req.method!=='GET'&&r.status<400)triggerSupabaseSync(workspaceKey,db);return r;});return sendJson(res,result.status,result.body);
 }
 
 const MIME={'.html':'text/html; charset=utf-8','.js':'application/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json; charset=utf-8','.webmanifest':'application/manifest+json; charset=utf-8','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.svg':'image/svg+xml'};
-function serveStatic(pathname,res){let rel=decodeURIComponent(pathname||'/');if(rel==='/'||rel==='')rel='/index.html';const file=path.normalize(path.join(PUBLIC_DIR,rel));if(!file.startsWith(PUBLIC_DIR))return false;let final=file;try{if(fs.statSync(final).isDirectory())final=path.join(final,'index.html');}catch{return false;}try{const data=fs.readFileSync(final);{const base=path.basename(final);const fresh=['service-worker.js','app.js','styles.css','index.html'].includes(base);res.writeHead(200,{'Content-Type':MIME[path.extname(final).toLowerCase()]||'application/octet-stream','Cache-Control':fresh?'no-store, no-cache, must-revalidate':'public, max-age=60'});}res.end(data);return true;}catch{return false;}}
+function serveStatic(pathname,res){let rel=decodeURIComponent(pathname||'/');if(rel==='/'||rel==='')rel='/index.html';else if(rel==='/admin'||rel==='/admin/')rel='/admin.html';const file=path.normalize(path.join(PUBLIC_DIR,rel));if(!file.startsWith(PUBLIC_DIR))return false;let final=file;try{if(fs.statSync(final).isDirectory())final=path.join(final,'index.html');}catch{return false;}try{const data=fs.readFileSync(final);{const base=path.basename(final);const fresh=['service-worker.js','app.js','styles.css','index.html','admin.html'].includes(base);res.writeHead(200,{'Content-Type':MIME[path.extname(final).toLowerCase()]||'application/octet-stream','Cache-Control':fresh?'no-store, no-cache, must-revalidate':'public, max-age=60'});}res.end(data);return true;}catch{return false;}}
 
 const server=http.createServer(async(req,res)=>{const urlObj=new URL(req.url,`http://${req.headers.host||'localhost'}`);try{if(urlObj.pathname.startsWith('/api/')){await api(req,res,urlObj);return;}if(!serveStatic(urlObj.pathname,res))sendError(res,404,'Not found');}catch(err){console.error(err);if(!res.headersSent)sendError(res,err.status||500,err.message||'Server error');else res.end();}});
 
-initStorage().then(()=>server.listen(PORT,HOST,()=>{console.log(`EduSend V${APP_VERSION} running on http://${HOST}:${PORT}`);console.log(`Storage: ${storageMode} (separate browser workspaces; no DATABASE_URL required)`);console.log(`Online AI comments: ${OPENAI_API_KEY?'configured':'not configured (Smart Local fallback active)'}`);console.log('Account sign-in: disabled; activation-code gate removed for paid release.');})).catch(err=>{console.error('Could not initialise storage:',err);process.exit(1);});
+initStorage().then(()=>server.listen(PORT,HOST,()=>{console.log(`EduSend V${APP_VERSION} running on http://${HOST}:${PORT}`);console.log(`Storage: ${storageMode} (separate browser workspaces; no DATABASE_URL required)`);console.log(`Supabase sync: ${sb.supabaseEnabled()?'configured':'not configured'}`);
+console.log(`Online AI comments: ${OPENAI_API_KEY?'configured':'not configured (Smart Local fallback active)'}`);console.log('Account sign-in: disabled; activation-code gate removed for paid release.');})).catch(err=>{console.error('Could not initialise storage:',err);process.exit(1);});
