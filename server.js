@@ -7,7 +7,7 @@ const crypto = require('crypto');
 const { URL } = require('url');
 const sb = require('./supabase.js');
 
-const APP_VERSION = '3.1.19';
+const APP_VERSION = '3.1.20';
 const ROOT = __dirname;
 const PUBLIC_DIR = path.join(ROOT, 'public');
 const DATA_DIR = process.env.EDUSEND_DATA_DIR || path.join(ROOT, 'data');
@@ -165,15 +165,31 @@ function writeRecoverySnapshot(key,db,reason='Automatic recovery',force=false){
 }
 function readRecoverySnapshot(key,snapshotId){const id=path.basename(String(snapshotId||''));if(!id.endsWith('.json'))throw new Error('Invalid recovery snapshot');const file=path.join(recoveryWorkspaceDir(key),id);if(!fs.existsSync(file))throw Object.assign(new Error('Recovery snapshot not found'),{status:404});const raw=JSON.parse(fs.readFileSync(file,'utf8'));return migrateDb(raw?.data||raw);}
 
+async function ensureLocalFromSupabase(key){
+  const file=localFileFor(key);
+  if(fs.existsSync(file))return readLocal(key);
+  if(sb.supabaseEnabled()){
+    try{
+      const rec=await sb.getWorkspaceRecord(key);
+      if(rec&&rec.data){
+        const db=migrateDb(rec.data);
+        writeLocal(key,db);
+        return db;
+      }
+    }catch(err){console.error('Supabase restore failed:',err.message);}
+  }
+  return emptyDb();
+}
+
 async function withWorkspace(key,fn){
   const prev=localQueues.get(key)||Promise.resolve();
-  const run=prev.catch(()=>{}).then(async()=>{const db=readLocal(key);const result=await fn(db);writeLocal(key,db);return result;});
+  const run=prev.catch(()=>{}).then(async()=>{const db=await ensureLocalFromSupabase(key);const result=await fn(db);writeLocal(key,db);return result;});
   const tracked=run.finally(()=>{if(localQueues.get(key)===tracked)localQueues.delete(key);});
   localQueues.set(key,tracked);
   return run;
 }
 
-async function readWorkspace(key,fn){ return fn(readLocal(key)); }
+async function readWorkspace(key,fn){ return fn(await ensureLocalFromSupabase(key)); }
 
 function safeUser(u){if(!u)return null;const {pinHash,...rest}=u;return rest;}
 function sendJson(res,status,obj){const body=JSON.stringify(obj);res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(body);}
@@ -491,7 +507,7 @@ async function api(req,res,urlObj){
     const fallback=smartLocalComment(snap);if(!OPENAI_API_KEY)return sendJson(res,200,{comment:fallback,source:'smart-local',message:'Online AI is not configured on the server. Smart Local comment generated.'});
     try{const comment=await generateOnlineComment(snap);return sendJson(res,200,{comment:comment||fallback,source:comment?'online-ai':'smart-local',message:comment?`AI comment generated with ${OPENAI_MODEL}.`:'AI returned no text. Smart Local comment generated.'});}catch(err){console.error('AI comment failed:',err.message);return sendJson(res,200,{comment:fallback,source:'smart-local',message:'Online AI was unavailable. Smart Local comment generated instead.'});}
   }
-  if(req.method==='POST'&&pathname==='/api/sync-snapshot'){const db=readLocal(workspaceKey);if(!sb.supabaseEnabled())return sendJson(res,200,{synced:false,reason:'Supabase not configured'});const synced=await sb.syncWorkspaceToSupabase(workspaceKey,db);return sendJson(res,200,{synced});}
+  if(req.method==='POST'&&pathname==='/api/sync-snapshot'){const db=await ensureLocalFromSupabase(workspaceKey);if(!sb.supabaseEnabled())return sendJson(res,200,{synced:false,reason:'Supabase not configured'});const synced=await sb.syncWorkspaceToSupabase(workspaceKey,db);return sendJson(res,200,{synced});}
   if(req.method==='POST'&&pathname==='/api/recovery/restore'){const b=await readJson(req);const current=readLocal(workspaceKey);writeRecoverySnapshot(workspaceKey,current,'Before restoring an older version',true);const restored=readRecoverySnapshot(workspaceKey,b.snapshotId);writeLocal(workspaceKey,restored);triggerSupabaseSync(workspaceKey,restored);const c=ctx(restored),user=c.standaloneUser();return sendJson(res,200,{restored:true,state:stateForUser(restored,user,workspaceKey)});}
   if(req.method!=='GET'){const current=readLocal(workspaceKey);const force=req.method==='DELETE'||pathname==='/api/restore';writeRecoverySnapshot(workspaceKey,current,force?'Before deletion or restore':'Automatic recovery',force);}
   const result=await withWorkspace(workspaceKey,async db=>{const r=await workspaceApi(db,workspaceKey,req,urlObj);if(req.method!=='GET'&&r.status<400)triggerSupabaseSync(workspaceKey,db);return r;});return sendJson(res,result.status,result.body);

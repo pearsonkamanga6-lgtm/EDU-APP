@@ -1,5 +1,5 @@
 (() => {
-  const APP_VERSION='3.1.19';
+  const APP_VERSION='3.1.20';
   const app=document.getElementById('app');
   const state={me:null,page:'home',saveTimer:null,recoveryTimer:null,mirrorTimer:null,recoveryBusy:false,mirrorBusy:false};
   const esc=s=>String(s??'').replace(/[&<>'"]/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[ch]));
@@ -143,7 +143,7 @@
     updateWatcherStarted=true;
     const reloadOnce=nextVersion=>{
       const tag=String(nextVersion||'').trim();
-      if(!tag||tag===APP_VERSION)return;
+      if(!tag||tag===APP_VERSION)return;const ae=document.activeElement;if(state.saveTimer||(ae&&/INPUT|TEXTAREA|SELECT/.test(ae.tagName)))return;
       const key=`edusend_reloaded_${tag}`;
       try{if(sessionStorage.getItem(key)==='1')return;sessionStorage.setItem(key,'1');}catch{}
       location.reload();
