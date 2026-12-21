@@ -20,6 +20,7 @@
   button.btn{border:0;border-radius:10px;padding:10px 14px;font-weight:700;cursor:pointer;font-size:14px}
   .primary{background:var(--navy);color:#fff}
   .ghost{background:#fff;border:1px solid var(--line);color:var(--navy)}
+  .wa{background:#16a34a;color:#fff}
   .danger{background:#fee2e2;color:var(--red)}
   .kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:14px}
   .kpi{background:#fff;border:1px solid var(--line);border-radius:14px;padding:14px}
@@ -32,10 +33,14 @@
   .tabs{display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap}
   .tabs button{border:1px solid var(--line);background:#fff;color:var(--navy);border-radius:999px;padding:8px 14px;font-weight:700;cursor:pointer}
   .tabs button.active{background:var(--navy);color:#fff;border-color:var(--navy)}
-  .table-wrap{overflow-x:auto}
+  .table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch}
   table{width:100%;border-collapse:collapse;font-size:13px}
   th,td{padding:9px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
   th{background:#eef4ff;color:#1e3a8a;font-size:12px;white-space:nowrap}
+  .sticky-actions{position:sticky;right:0;background:#fff;box-shadow:-4px 0 8px rgba(15,23,42,.06);white-space:nowrap}
+  th.sticky-actions{background:#eef4ff;z-index:2}
+  .act-row{display:flex;gap:6px;flex-wrap:nowrap;align-items:center}
+  .act-row .btn{padding:6px 9px;font-size:12px}
   .pill{display:inline-block;padding:3px 8px;border-radius:999px;font-size:11px;font-weight:800;white-space:nowrap}
   .pill.proceed{background:var(--greenBg);color:var(--green);border:1px solid #bbf7d0}
   .pill.repeat{background:var(--redBg);color:var(--red);border:1px solid #fecaca}
@@ -67,6 +72,7 @@ let activeTab = 'overview';
 let overviewData = null;
 
 function esc(s){return String(s??'').replace(/[&<>'"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]));}
+function slug(s){return String(s||'class').trim().replace(/[^a-zA-Z0-9_-]+/g,'_').replace(/^_+|_+$/g,'')||'class';}
 function getToken(){try{return localStorage.getItem(TOKEN_KEY)||'';}catch{return '';}}
 function setToken(t){try{if(t)localStorage.setItem(TOKEN_KEY,t);else localStorage.removeItem(TOKEN_KEY);}catch{}}
 async function api(url, opts={}){
@@ -80,12 +86,52 @@ async function api(url, opts={}){
 }
 logoutBtn.onclick=()=>{setToken('');session=null;renderLogin();};
 
+window.downloadBackup=async encodedKey=>{
+  const key=decodeURIComponent(encodedKey);
+  try{
+    const rec=await api('/api/admin/workspace?key='+encodeURIComponent(key));
+    const db=rec.data||{};
+    const cls=(db.classes||[])[0]||{};
+    const payload={appVersion:'3.1.20',exportedAt:new Date().toISOString(),data:db};
+    const blob=new Blob([JSON.stringify(payload,null,2)],{type:'application/json'});
+    const url=URL.createObjectURL(blob);
+    const a=document.createElement('a');
+    a.href=url;
+    a.download=`EduSend_${slug(cls.name||'class')}_${slug(cls.teacherName||'teacher')}_backup.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),1500);
+  }catch(err){alert('Could not download backup: '+err.message);}
+};
+
+window.sendToTeacherWhatsApp=async encodedKey=>{
+  const key=decodeURIComponent(encodedKey);
+  try{
+    const rec=await api('/api/admin/workspace?key='+encodeURIComponent(key));
+    const db=rec.data||{};
+    const cls=(db.classes||[])[0]||{};
+    const pupils=(db.pupils||[]).filter(p=>p.classId===cls.id&&p.active!==false).length;
+    const msg=[
+      `Hello ${cls.teacherName||'Teacher'},`,
+      `Your EduSend class data for ${cls.name||'your class'} (${cls.term||''} ${cls.academicYear||''}) is safely backed up (${pupils} pupils).`,
+      ``,
+      `1) If you are using the SAME phone & browser (Chrome or Safari), just open:`,
+      `https://edu-app-1-kxlt.onrender.com`,
+      `Your saved marks will restore automatically.`,
+      ``,
+      `2) If you switched to a NEW phone/browser, import the backup JSON file I am sending you in this chat.`
+    ].join('\n');
+    window.open('https://wa.me/?text='+encodeURIComponent(msg),'_blank','noopener');
+  }catch(err){alert('Could not prepare WhatsApp message: '+err.message);}
+};
+
 function renderLogin(msg=''){
   logoutBtn.style.display='none';
   roleBadge.textContent='';
   app.innerHTML=`<div class="card login-wrap">
     <h2 style="margin:0 0 6px;color:var(--navy)">Owner &amp; Guidance Sign In</h2>
-    <p class="muted" style="margin:0 0 16px">Sign in to view synced classes, Proceed vs Repeat counts, and correct reports.</p>
+    <p class="muted" style="margin:0 0 16px">Sign in to view synced classes, Proceed vs Repeat counts, correct reports, and send backups back to teachers.</p>
     <form id="loginForm">
       <label>Email<input id="email" type="email" autocomplete="username" required placeholder="pearsonkamanga6@gmail.com"></label>
       <label>Passcode<input id="passcode" type="password" autocomplete="current-password" required placeholder="Enter your passcode"></label>
@@ -145,15 +191,17 @@ function renderOverview(tabsHtml){
       <button class="btn ghost" onclick="loadDashboard()">Refresh</button>
     </div>
     <div class="table-wrap"><table>
-      <thead><tr><th>Class</th><th>School</th><th>Teacher</th><th>Term / Year</th><th>Assessment</th><th>Pupils</th><th>Done</th><th>Proceed</th><th>Repeat</th><th>Updated</th><th>Action</th></tr></thead>
+      <thead><tr><th>Class</th><th>School</th><th>Teacher</th><th>Term / Year</th><th>Assessment</th><th>Pupils</th><th>Done</th><th>Proceed</th><th>Repeat</th><th>Updated</th><th class="sticky-actions">Actions</th></tr></thead>
       <tbody id="snapRows"></tbody>
     </table></div>
-    ${rows.length?'':'<p class="muted" style="margin:12px 0 0">No classes have synced yet. Once teachers open EduSend online on v3.1.19, their classes will appear here automatically.</p>'}
+    ${rows.length?'':'<p class="muted" style="margin:12px 0 0">No classes have synced yet. Once teachers open EduSend online on v3.1.20, their classes will appear here automatically.</p>'}
   </div>`;
   const draw=filter=>{
     const f=String(filter||'').trim().toLowerCase();
     const list=rows.filter(r=>!f||[r.class_name,r.school_name,r.teacher_name,r.term,r.academic_year,r.assessment_name].join(' ').toLowerCase().includes(f));
-    document.getElementById('snapRows').innerHTML=list.map(r=>`<tr>
+    document.getElementById('snapRows').innerHTML=list.map(r=>{
+      const ek=encodeURIComponent(r.workspace_key);
+      return `<tr>
       <td><b>${esc(r.class_name||'—')}</b></td>
       <td>${esc(r.school_name||'—')}</td>
       <td>${esc(r.teacher_name||'—')}</td>
@@ -164,8 +212,13 @@ function renderOverview(tabsHtml){
       <td><span class="pill proceed">${r.proceed_count}</span></td>
       <td><span class="pill repeat">${r.repeat_count}</span></td>
       <td class="muted">${new Date(r.submitted_at).toLocaleString()}</td>
-      <td><button class="btn primary" style="padding:6px 10px;font-size:12px" onclick="openWorkspace('${encodeURIComponent(r.workspace_key)}')">${session.canEdit?'Open / Correct':'View'}</button></td>
-    </tr>`).join('');
+      <td class="sticky-actions"><div class="act-row">
+        <button class="btn primary" onclick="openWorkspace('${ek}')">${session.canEdit?'Open':'View'}</button>
+        <button class="btn ghost" onclick="downloadBackup('${ek}')" title="Download backup JSON">Backup</button>
+        <button class="btn wa" onclick="sendToTeacherWhatsApp('${ek}')" title="Send instructions via WhatsApp">WhatsApp</button>
+      </div></td>
+    </tr>`;
+    }).join('');
   };
   draw('');
   document.getElementById('q').oninput=e=>draw(e.target.value);
@@ -191,6 +244,7 @@ function renderWorkspace(rec){
   const marks=db.marks||{};
   const isPromo=String(cls.term||'').trim()==='Term 3'&&String(assessment.name||'').trim()==='End of Term Test';
   const ro=!session.canEdit;
+  const ek=encodeURIComponent(rec.workspace_key);
 
   const headCols=subjects.map(s=>`<th>${esc(s.name)}</th>`).join('');
   const bodyRows=pupils.map(p=>{
@@ -222,8 +276,10 @@ function renderWorkspace(rec){
         <h2 style="margin:0;color:var(--navy)">${esc(cls.name||'Class')} — ${esc(cls.schoolName||'')}</h2>
         <div class="muted">${esc(cls.teacherName||'')} • ${esc(cls.term||'')} ${esc(cls.academicYear||'')} • ${esc(assessment.name||'')}</div>
       </div>
-      <div style="display:flex;gap:8px">
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
         <button class="btn ghost" onclick="loadDashboard()">← All Classes</button>
+        <button class="btn ghost" onclick="downloadBackup('${ek}')">Download Backup</button>
+        <button class="btn wa" onclick="sendToTeacherWhatsApp('${ek}')">Send via WhatsApp</button>
         ${ro?'':`<button class="btn primary" id="saveMarksBtn">Save Mark Changes</button>`}
       </div>
     </div>
