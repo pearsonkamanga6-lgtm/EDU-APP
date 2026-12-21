@@ -40,8 +40,11 @@
   table{width:100%;border-collapse:collapse;font-size:13px}
   th,td{padding:9px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
   th{background:#eef4ff;color:#1e3a8a;font-size:12px;white-space:nowrap}
-  .sticky-actions{position:sticky;right:0;background:#fff;box-shadow:-4px 0 8px rgba(15,23,42,.06);white-space:nowrap}
-  th.sticky-actions{background:#eef4ff;z-index:2}
+  .cls-list{display:grid;gap:10px}
+  .cls-card{border:1px solid var(--line);border-radius:14px;padding:12px 14px;background:#fff}
+  .cls-top{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap;margin-bottom:8px}
+  .cls-stats{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px;font-size:12px}
+  .stat-chip{background:#f1f5f9;color:#1e293b;border:1px solid #e2e8f0;border-radius:999px;padding:3px 9px;font-weight:700}
   .act-row{display:flex;gap:6px;flex-wrap:nowrap;align-items:center}
   .act-row .btn{padding:6px 9px;font-size:12px}
   .pill{display:inline-block;padding:3px 8px;border-radius:999px;font-size:11px;font-weight:800;white-space:nowrap}
@@ -210,10 +213,7 @@ function renderOverview(tabsHtml){
       <input id="q" placeholder="Search class, school, teacher, term, or assessment…">
       <button class="btn ghost" onclick="loadDashboard()">Refresh</button>
     </div>
-    <div class="table-wrap"><table>
-      <thead><tr><th>Class</th><th>School</th><th>Teacher</th><th>Term / Year</th><th>Assessment</th><th>Pupils</th><th>Done</th><th>Proceed</th><th>Repeat</th><th>Updated</th><th class="sticky-actions">Actions</th></tr></thead>
-      <tbody id="snapRows"></tbody>
-    </table></div>
+    <div id="snapRows" class="cls-list"></div>
     ${rows.length?'':'<p class="muted" style="margin:12px 0 0">No classes have synced yet. Once teachers open EduSend online on v3.1.21, their classes will appear here automatically.</p>'}
   </div>`;
   const draw=filter=>{
@@ -221,25 +221,28 @@ function renderOverview(tabsHtml){
     const list=rows.filter(r=>!f||[r.class_name,r.school_name,r.teacher_name,r.term,r.academic_year,r.assessment_name].join(' ').toLowerCase().includes(f));
     document.getElementById('snapRows').innerHTML=list.map(r=>{
       const ek=encodeURIComponent(r.workspace_key);
-      return `<tr>
-      <td><b>${esc(r.class_name||'—')}</b></td>
-      <td>${esc(r.school_name||'—')}</td>
-      <td>${esc(r.teacher_name||'—')}</td>
-      <td>${esc(r.term||'—')} ${esc(r.academic_year||'')}</td>
-      <td>${esc(r.assessment_name||'—')}</td>
-      <td>${r.total_pupils}</td>
-      <td>${r.completed_count}/${r.total_pupils}</td>
-      <td><span class="pill proceed">${r.proceed_count}</span></td>
-      <td><span class="pill repeat">${r.repeat_count}</span></td>
-      <td class="muted">${new Date(r.submitted_at).toLocaleString()}</td>
-      <td class="sticky-actions"><div class="act-row">
-        <button class="btn primary" onclick="openWorkspace('${ek}')">${session.canEdit?'Open':'View'}</button>
-        ${session.canEdit?`<button class="btn restore" onclick="restoreDataToPhone('${ek}','${esc(r.class_name||'Class')}','${esc(r.teacher_name||'Teacher')}')" title="Restore data back to teacher's phone">Restore Data</button>`:''}
-        <button class="btn ghost" onclick="downloadBackup('${ek}')" title="Download backup JSON">Backup</button>
-        <button class="btn wa" onclick="sendToTeacherWhatsApp('${ek}')" title="Send instructions via WhatsApp">WhatsApp</button>
-      </div></td>
-    </tr>`;
-    }).join('');
+      return `<div class="cls-card">
+        <div class="cls-top">
+          <div>
+            <div style="font-size:15px;font-weight:800;color:var(--navy)">${esc(r.class_name||'Untitled class')} <span style="font-weight:600;color:var(--muted);font-size:12px">${esc(r.school_name?'• '+r.school_name:'')}</span></div>
+            <div class="muted">${esc(r.teacher_name||'No teacher name')} • ${esc(r.term||'—')} ${esc(r.academic_year||'')} • ${esc(r.assessment_name||'—')}</div>
+          </div>
+          <div class="muted">${new Date(r.submitted_at).toLocaleString()}</div>
+        </div>
+        <div class="cls-stats">
+          <span class="stat-chip">Pupils: ${r.total_pupils}</span>
+          <span class="stat-chip">Done: ${r.completed_count}/${r.total_pupils}</span>
+          <span class="pill proceed">Proceed: ${r.proceed_count}</span>
+          <span class="pill repeat">Repeat: ${r.repeat_count}</span>
+        </div>
+        <div class="act-row" style="flex-wrap:wrap">
+          <button class="btn primary" onclick="openWorkspace('${ek}')">${session.canEdit?'Open':'View'}</button>
+          ${session.canEdit?`<button class="btn restore" onclick="restoreDataToPhone('${ek}','${esc(r.class_name||'Class')}','${esc(r.teacher_name||'Teacher')}')" title="Restore data back to teacher's phone">Restore Data</button>`:''}
+          <button class="btn ghost" onclick="downloadBackup('${ek}')" title="Download backup JSON">Backup</button>
+          <button class="btn wa" onclick="sendToTeacherWhatsApp('${ek}')" title="Send instructions via WhatsApp">WhatsApp</button>
+        </div>
+      </div>`;
+    }).join('')||'<p class="muted">No matching classes found.</p>';
   };
   draw('');
   document.getElementById('q').oninput=e=>draw(e.target.value);
