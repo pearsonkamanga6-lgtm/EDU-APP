@@ -1,6 +1,5 @@
 (() => {
   let deferredPrompt = null;
-  let reloading = false;
   const isStandalone = () => window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
 
   function tools(){let x=document.getElementById('pwaTools');if(!x){x=document.createElement('div');x.id='pwaTools';x.style.cssText='position:fixed;left:10px;bottom:74px;z-index:9998;display:flex;gap:7px;align-items:center;flex-wrap:wrap;max-width:calc(100vw - 20px)';document.body.appendChild(x)}return x}
@@ -19,8 +18,8 @@
         setInterval(()=>reg.update().catch(()=>{}),5*60*1000);
       }catch(e){console.warn('Service worker registration failed',e)}
     });
-    navigator.serviceWorker.addEventListener('controllerchange',()=>{if(reloading)return;reloading=true;location.reload()});
-    navigator.serviceWorker.addEventListener('message',e=>{if(e.data?.type==='EDUSEND_UPDATED'&&!reloading){reloading=true;location.reload()}});
+    navigator.serviceWorker.addEventListener('controllerchange',()=>{/* no auto-reload */});
+    navigator.serviceWorker.addEventListener('message',e=>{if(e.data?.type==='EDUSEND_UPDATED'){/* no auto-reload */}});
   }
   connectivity();
 })();

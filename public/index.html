@@ -9,7 +9,7 @@
 <meta http-equiv="Expires" content="0">
 <title>EduSend</title>
 <link rel="manifest" href="/manifest.webmanifest">
-<link rel="stylesheet" href="/styles.css?v=3.1.21">
+<link rel="stylesheet" href="/styles.css?v=3.1.22">
 </head>
 <body>
 <div id="app">
@@ -25,10 +25,10 @@
   </div>
 </div>
 <noscript>EduSend requires JavaScript.</noscript>
-<script src="/app.js?v=3.1.21" defer></script>
+<script src="/app.js?v=3.1.22" defer></script>
 <script>
 (async () => {
-  const V = '3.1.21';
+  const V = '3.1.22';
   const K = 'edusend_asset_version';
   const RKEY = 'edusend_reloaded_v';
 
@@ -89,20 +89,14 @@
     if (localStorage.getItem(K) !== V) {
       await clearAppCachesAndWorkers();
       localStorage.setItem(K, V);
-      if (sessionStorage.getItem(RKEY) !== V) {
-        sessionStorage.setItem(RKEY, V);
-        window.location.replace(window.location.pathname + '?v=' + V + window.location.hash);
-        return;
-      }
     }
     if ('serviceWorker' in navigator) {
       const reg = await navigator.serviceWorker.register('/service-worker.js?v=' + V, { updateViaCache: 'none' });
       reg.update().catch(() => {});
       navigator.serviceWorker.addEventListener('message', event => {
         if (event.data && event.data.type === 'EDUSEND_UPDATED' && event.data.version && event.data.version !== V) {
-          if (sessionStorage.getItem('edusend_sw_reload') !== event.data.version) {
-            sessionStorage.setItem('edusend_sw_reload', event.data.version);
-            window.location.reload();
+          if (document.getElementById('edusend-boot')) {
+            showRetryPrompt('A newer version of EduSend is ready. Tap below to update cleanly without losing any saved marks.');
           }
         }
       });

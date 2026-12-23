@@ -98,7 +98,7 @@ window.downloadBackup=async encodedKey=>{
     const rec=await api('/api/admin/workspace?key='+encodeURIComponent(key));
     const db=rec.data||{};
     const cls=(db.classes||[])[0]||{};
-    const payload={appVersion:'3.1.21',exportedAt:new Date().toISOString(),data:db};
+    const payload={appVersion:'3.1.22',exportedAt:new Date().toISOString(),data:db};
     const blob=new Blob([JSON.stringify(payload,null,2)],{type:'application/json'});
     const url=URL.createObjectURL(blob);
     const a=document.createElement('a');
@@ -214,7 +214,7 @@ function renderOverview(tabsHtml){
       <button class="btn ghost" onclick="loadDashboard()">Refresh</button>
     </div>
     <div id="snapRows" class="cls-list"></div>
-    ${rows.length?'':'<p class="muted" style="margin:12px 0 0">No classes have synced yet. Once teachers open EduSend online on v3.1.21, their classes will appear here automatically.</p>'}
+    ${rows.length?'':'<p class="muted" style="margin:12px 0 0">No classes have synced yet. Once teachers open EduSend online on v3.1.22, their classes will appear here automatically.</p>'}
   </div>`;
   const draw=filter=>{
     const f=String(filter||'').trim().toLowerCase();
