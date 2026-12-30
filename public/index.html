@@ -9,13 +9,13 @@
 <meta http-equiv="Expires" content="0">
 <title>EduSend</title>
 <link rel="manifest" href="/manifest.webmanifest">
-<link rel="stylesheet" href="/styles.css?v=3.1.22">
+<link rel="stylesheet" href="/styles.css?v=3.1.23">
 <script>
 (() => {
   const diag = window.__EDUSEND_DIAG__ = { failures: [], lastError: null, startedAt: Date.now() };
   function netInfo() {
     const c = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
-    return c ? `${c.effectiveType || '?'} / ${c.downlink ?? '?'}Mbps / rtt ${c.rtt ?? '?'}ms` : 'unknown';
+    return c ? `${c.effectiveType || '?'} / ${(c.downlink != null ? c.downlink : '?')}Mbps / rtt ${(c.rtt != null ? c.rtt : '?')}ms` : 'unknown';
   }
   function pushFailure(entry) {
     entry.at = new Date().toISOString();
@@ -67,10 +67,10 @@
   </div>
 </div>
 <noscript>EduSend requires JavaScript.</noscript>
-<script src="/app.js?v=3.1.22" defer></script>
+<script src="/app.js?v=3.1.23" defer></script>
 <script>
 (async () => {
-  const V = '3.1.22';
+  const V = '3.1.23';
   const K = 'edusend_asset_version';
   const RKEY = 'edusend_reloaded_v';
 
@@ -78,7 +78,7 @@
     const diag = window.__EDUSEND_DIAG__ || { failures: [] };
     const last = diag.lastError || diag.failures[diag.failures.length - 1] || null;
     const c = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
-    const net = c ? `${c.effectiveType || '?'} / ${c.downlink ?? '?'}Mbps / rtt ${c.rtt ?? '?'}ms` : 'unknown';
+    const net = c ? `${c.effectiveType || '?'} / ${(c.downlink != null ? c.downlink : '?')}Mbps / rtt ${(c.rtt != null ? c.rtt : '?')}ms` : 'unknown';
     const lines = [
       `App: EduSend v${V}`,
       `URL: ${location.href}`,
@@ -186,7 +186,6 @@
 
   try {
     if (localStorage.getItem(K) !== V) {
-      await clearAppCachesAndWorkers();
       localStorage.setItem(K, V);
     }
     if ('serviceWorker' in navigator) {
