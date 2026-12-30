@@ -190,9 +190,11 @@ function renderShell(){
   const isOwner=session.role==='owner';
   const tabsHtml=`<div class="tabs">
     <button class="${activeTab==='overview'?'active':''}" onclick="switchTab('overview')">Classes &amp; Stats</button>
+    ${isOwner?`<button class="${activeTab==='devices'?'active':''}" onclick="switchTab('devices')">Phones &amp; Errors</button>`:''}
     ${isOwner?`<button class="${activeTab==='guidance'?'active':''}" onclick="switchTab('guidance')">Guidance Team</button>`:''}
   </div>`;
   if(activeTab==='overview') renderOverview(tabsHtml);
+  else if(activeTab==='devices'&&isOwner) renderDevices(tabsHtml);
   else if(activeTab==='guidance'&&isOwner) renderGuidance(tabsHtml);
 }
 window.switchTab=t=>{activeTab=t;renderShell();};
@@ -597,6 +599,74 @@ async function renderGuidance(tabsHtml){
   }catch(err){app.innerHTML=`${tabsHtml}<div class="card"><div class="err">${esc(err.message)}</div></div>`;}
 }
 
+function fmtWhen(iso){
+  if(!iso)return '—';
+  const d=new Date(iso);
+  return isNaN(d.getTime())?esc(iso):d.toLocaleString();
+}
+function hostBadge(h){
+  const s=String(h||'').toLowerCase();
+  if(s.includes('workers.dev'))return '<span class="stat-chip">Cloudflare</span>';
+  if(s.includes('onrender.com'))return '<span class="stat-chip">Render</span>';
+  return s?`<span class="stat-chip">${esc(s)}</span>`:'';
+}
+async function renderDevices(tabsHtml){
+  app.innerHTML=`${tabsHtml}<div class="card">Loading phones &amp; errors…</div>`;
+  try{
+    const data=await api('/api/admin/devices');
+    const devices=data.devices||[];
+    app.innerHTML=`${tabsHtml}
+    ${!data.supabaseEnabled?'<div class="card"><div class="err">Supabase environment variables are not configured on this server yet.</div></div>':''}
+    <div class="kpis">
+      <div class="kpi"><b>${data.totalDevices||0}</b><span>Phones Seen</span></div>
+      <div class="kpi proceed"><b>${data.active24h||0}</b><span>Active Last 24h</span></div>
+      <div class="kpi repeat"><b>${data.failingCount||0}</b><span>With Errors</span></div>
+    </div>
+    <div class="card">
+      <div class="toolbar">
+        <input id="dq" placeholder="Search phone, browser, teacher, class, host, or error…">
+        <button class="btn ghost" onclick="renderDevices(document.querySelector('.tabs').outerHTML)">Refresh</button>
+      </div>
+      <div id="deviceRows"></div>
+      ${devices.length?'':'<p class="muted" style="margin:12px 0 0">No phones have checked in yet. As soon as a teacher opens EduSend v3.1.24 online, their phone and any login/load errors will appear here automatically.</p>'}
+    </div>`;
+    const draw=()=>{
+      const f=(document.getElementById('dq').value||'').trim().toLowerCase();
+      const list=devices.filter(d=>!f||[d.deviceLabel,d.userAgent,d.teacherName,d.className,d.host,d.version,(d.lastError&&d.lastError.reason),(d.lastError&&d.lastError.target)].join(' ').toLowerCase().includes(f));
+      document.getElementById('deviceRows').innerHTML=list.map(d=>{
+        const err=d.lastError;
+        const errs=Array.isArray(d.errors)?d.errors:[];
+        const errBlock=err?`<div class="err" style="margin-top:8px;font-size:12px">
+          <b>Latest error (${esc(err.kind||'error')}${err.status?' HTTP '+err.status:''}):</b> ${esc(err.reason||'')}<br>
+          <span class="muted">${esc(err.target||'')} • ${fmtWhen(err.at)}${err.ms!=null?' • '+err.ms+'ms':''}</span>
+          ${errs.length>1?`<details style="margin-top:6px"><summary style="cursor:pointer;font-weight:700">Show ${errs.length} recent errors</summary><ul style="margin:6px 0 0;padding-left:18px">${errs.map(e=>`<li><b>${esc(e.kind||'error')}${e.status?' '+e.status:''}</b>: ${esc(e.reason||'')} <span class="muted">(${esc(e.target||'')}, ${fmtWhen(e.at)})</span></li>`).join('')}</ul></details>`:''}
+        </div>`:'';
+        return `<div style="border:1px solid #e2e8f0;border-radius:12px;padding:12px;margin-top:10px;background:#fff">
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;flex-wrap:wrap">
+            <div>
+              <b style="color:#0b2f6b">${esc(d.deviceLabel||'Unknown Device')}</b>
+              <div class="muted" style="font-size:12px">${esc(d.className||'No class yet')}${d.teacherName?' • '+esc(d.teacherName):''}</div>
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+              ${hostBadge(d.host)}
+              <span class="stat-chip">v${esc(d.version||'?')}</span>
+              ${err?`<span class="pill repeat">${errs.length} error${errs.length===1?'':'s'}</span>`:'<span class="pill proceed">OK</span>'}
+            </div>
+          </div>
+          <div class="muted" style="margin-top:6px;font-size:12px">
+            Last seen: <b>${fmtWhen(d.lastSeen)}</b> • First seen: ${fmtWhen(d.firstSeen)}
+            ${d.net?' • Net: '+esc(d.net):''}${d.screen?' • Screen: '+esc(d.screen):''}
+          </div>
+          ${errBlock}
+        </div>`;
+      }).join('')||'<p class="muted" style="margin:10px 0 0">No matching phones found.</p>';
+    };
+    document.getElementById('dq').oninput=draw;
+    draw();
+  }catch(err){
+    app.innerHTML=`${tabsHtml}<div class="card"><div class="err">${esc(err.message)}</div></div>`;
+  }
+}
 window.delGuidance=async id=>{
   if(!confirm('Remove this Guidance Team member?'))return;
   await api('/api/admin/guidance-users/'+encodeURIComponent(id),{method:'DELETE'});
