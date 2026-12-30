@@ -9,13 +9,53 @@
 <meta http-equiv="Expires" content="0">
 <title>EduSend</title>
 <link rel="manifest" href="/manifest.webmanifest">
-<link rel="stylesheet" href="/styles.css?v=3.1.23">
+<link rel="stylesheet" href="/styles.css?v=3.1.24">
 <script>
 (() => {
   const diag = window.__EDUSEND_DIAG__ = { failures: [], lastError: null, startedAt: Date.now() };
   function netInfo() {
     const c = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
     return c ? `${c.effectiveType || '?'} / ${(c.downlink != null ? c.downlink : '?')}Mbps / rtt ${(c.rtt != null ? c.rtt : '?')}ms` : 'unknown';
+  }
+function getDeviceId() {
+  try {
+      var k = 'edusend_device_id';
+      var id = localStorage.getItem(k);
+      if (!id) {
+        id = 'd_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 10);
+        localStorage.setItem(k, id);
+      }
+      return id;
+    } catch (e) {
+      return 'd_mem_' + Date.now().toString(36);
+    }
+  }
+  var deviceId = getDeviceId();
+  diag.deviceId = deviceId;
+  var sentErrors = 0;
+  function sendReport(path, body) {
+    try {
+      var fn = origFetch || window.fetch;
+      if (typeof fn !== 'function') return;
+      fn(path, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        keepalive: true,
+        cache: 'no-store'
+      }).catch(function(){});
+    } catch (e) {}
+  }
+  function baseDeviceInfo() {
+    return {
+      deviceId: deviceId,
+      version: '3.1.24',
+      userAgent: (navigator.userAgent || '').slice(0, 300),
+      online: navigator.onLine !== false,
+      net: netInfo(),
+      screen: (window.screen ? (screen.width + 'x' + screen.height) : ''),
+      language: navigator.language || ''
+    };
   }
   function pushFailure(entry) {
     entry.at = new Date().toISOString();
@@ -24,7 +64,18 @@
     diag.lastError = entry;
     diag.failures.push(entry);
     if (diag.failures.length > 10) diag.failures.shift();
+    if (sentErrors < 5 && (!entry.target || String(entry.target).indexOf('/api/client-error') === -1)) {
+      sentErrors++;
+      var payload = baseDeviceInfo();
+      payload.kind = entry.kind;
+      payload.target = entry.target;
+      payload.status = entry.status;
+      payload.reason = entry.reason;
+      payload.ms = entry.ms;
+      sendReport('/api/client-error', payload);
+    }
   }
+  sendReport('/api/device-ping', baseDeviceInfo());
   const origFetch = window.fetch;
   if (typeof origFetch === 'function') {
     window.fetch = function(input, init) {
@@ -67,10 +118,10 @@
   </div>
 </div>
 <noscript>EduSend requires JavaScript.</noscript>
-<script src="/app.js?v=3.1.23" defer></script>
+<script src="/app.js?v=3.1.24" defer></script>
 <script>
 (async () => {
-  const V = '3.1.23';
+  const V = '3.1.24';
   const K = 'edusend_asset_version';
   const RKEY = 'edusend_reloaded_v';
 
