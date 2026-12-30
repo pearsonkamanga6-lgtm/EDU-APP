@@ -1,11 +1,11 @@
-const VERSION = '3.1.22';
-const CACHE = 'edusend-v3-1-22';
-const SHELL = ['/', '/index.html', '/styles.css?v=' + VERSION, '/app.js?v=' + VERSION];
+const VERSION = '3.1.23';
+const CACHE = 'edusend-v3-1-23';
+const SHELL = ['/', '/styles.css?v=' + VERSION, '/app.js?v=' + VERSION];
 
 self.addEventListener('install', event => {
   event.waitUntil(
     caches.open(CACHE)
-      .then(cache => cache.addAll(SHELL))
+      .then(cache => Promise.all(SHELL.map(url => cache.add(url).catch(() => {}))))
       .then(() => self.skipWaiting())
   );
 });
@@ -13,7 +13,7 @@ self.addEventListener('install', event => {
 self.addEventListener('activate', event => {
   event.waitUntil(
     caches.keys()
-      .then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k))))
+      .then(keys => Promise.all(keys.filter(k => k.startsWith('edusend-') && k !== CACHE).map(k => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
@@ -31,30 +31,49 @@ self.addEventListener('fetch', event => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/admin')) return;
+
   if (req.mode === 'navigate') {
     event.respondWith(
       fetch(req, { cache: 'no-store' })
-        .catch(() => caches.match('/index.html').catch(() => null))
+        .then(res => {
+          if (res && res.ok && res.type === 'basic') {
+            try {
+              const copy = res.clone();
+              caches.open(CACHE).then(c => c.put('/', copy)).catch(() => {});
+            } catch (e) {}
+          }
+          return res;
+        })
+        .catch(() => caches.match('/').then(r => r || caches.match('/index.html')).catch(() => null))
         .then(res => res || offlinePageResponse())
     );
     return;
   }
+
+  // Cache-first with background refresh for static assets so slow/older phones open reliably
   event.respondWith(
-    fetch(req, { cache: 'no-store' })
-      .then(res => {
-        if (res && res.ok && res.type === 'basic') {
-          try {
-            const copy = res.clone();
-            caches.open(CACHE).then(c => c.put(req, copy)).catch(() => {});
-          } catch (e) {}
-        }
-        return res;
-      })
-      .catch(() => caches.match(req).catch(() => null))
-      .then(res => res || new Response('Service unavailable', {
+    caches.match(req).then(cached => {
+      const networkFetch = fetch(req)
+        .then(res => {
+          if (res && res.ok && res.type === 'basic') {
+            try {
+              const copy = res.clone();
+              caches.open(CACHE).then(c => c.put(req, copy)).catch(() => {});
+            } catch (e) {}
+          }
+          return res;
+        })
+        .catch(() => null);
+
+      if (cached) {
+        event.waitUntil(networkFetch);
+        return cached;
+      }
+      return networkFetch.then(res => res || new Response('Service unavailable', {
         status: 503,
         statusText: 'Service Unavailable',
         headers: { 'Content-Type': 'text/plain; charset=utf-8' }
-      }))
+      }));
+    })
   );
 });
