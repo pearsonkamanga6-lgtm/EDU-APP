@@ -427,6 +427,14 @@ async function handleAdminApi(req,res,urlObj){
     },{totalClasses:0,totalPupils:0,totalProceed:0,totalRepeat:0});
     return sendJson(res,200,{supabaseEnabled:sb.supabaseEnabled(),snapshots,totals});
   }
+  if(req.method==='GET'&&pathname==='/api/admin/devices'){
+    if(session.role!=='owner')return sendError(res,403,'Owner access required');
+    const devices=await sb.listDevices();
+    const dayAgo=Date.now()-24*60*60*1000;
+    const active24h=devices.filter(d=>{const t=Date.parse(d.lastSeen||'');return !isNaN(t)&&t>=dayAgo;}).length;
+    const failingCount=devices.filter(d=>d.errorCount>0||d.lastError).length;
+    return sendJson(res,200,{supabaseEnabled:sb.supabaseEnabled(),totalDevices:devices.length,active24h,failingCount,devices});
+  }
   if(req.method==='GET'&&pathname==='/api/admin/workspace'){
     const key=String(urlObj.searchParams.get('key')||'').trim();
     const snapKey=String(urlObj.searchParams.get('snapshotKey')||'').trim();
@@ -527,6 +535,20 @@ async function api(req,res,urlObj){
     const snap=await readWorkspace(workspaceKey,db=>{const c=ctx(db),user=c.standaloneUser(),cls=c.userClass(user.id),pupil=cls&&db.pupils.find(p=>p.id===String(b.pupilId||'')&&p.classId===cls.id&&p.active!==false);if(!pupil)throw Object.assign(new Error('Pupil not found'),{status:404});return pupilReportSnapshot(db,user,pupil);});
     const fallback=smartLocalComment(snap);if(!OPENAI_API_KEY)return sendJson(res,200,{comment:fallback,source:'smart-local',message:'Online AI is not configured on the server. Smart Local comment generated.'});
     try{const comment=await generateOnlineComment(snap);return sendJson(res,200,{comment:comment||fallback,source:comment?'online-ai':'smart-local',message:comment?`AI comment generated with ${OPENAI_MODEL}.`:'AI returned no text. Smart Local comment generated.'});}catch(err){console.error('AI comment failed:',err.message);return sendJson(res,200,{comment:fallback,source:'smart-local',message:'Online AI was unavailable. Smart Local comment generated instead.'});}
+  }
+  if(req.method==='POST'&&pathname==='/api/device-ping'){
+    const b=await readJson(req);
+    let teacherName='',className='';
+    try{const db=await ensureLocalFromSupabase(workspaceKey);teacherName=String(db?.class?.teacherName||db?.user?.name||'');className=String(db?.class?.name||'');}catch{}
+    const stored=await sb.recordDeviceEvent({deviceId:b.deviceId,version:b.version||APP_VERSION,host:req.headers.host||'',userAgent:b.userAgent||req.headers['user-agent']||'',online:b.online,net:b.net,screen:b.screen,language:b.language,teacherName:b.teacherName||teacherName,className:b.className||className,workspaceKey},null).catch(()=>false);
+    return sendJson(res,200,{ok:true,stored});
+  }
+  if(req.method==='POST'&&pathname==='/api/client-error'){
+    const b=await readJson(req);
+    let teacherName='',className='';
+    try{const db=await ensureLocalFromSupabase(workspaceKey);teacherName=String(db?.class?.teacherName||db?.user?.name||'');className=String(db?.class?.name||'');}catch{}
+    const stored=await sb.recordDeviceEvent({deviceId:b.deviceId,version:b.version||APP_VERSION,host:req.headers.host||'',userAgent:b.userAgent||req.headers['user-agent']||'',online:b.online,net:b.net,screen:b.screen,language:b.language,teacherName:b.teacherName||teacherName,className:b.className||className,workspaceKey},{kind:b.kind,target:b.target,status:b.status,reason:b.reason,ms:b.ms}).catch(()=>false);
+    return sendJson(res,200,{ok:true,stored});
   }
   if(req.method==='POST'&&pathname==='/api/sync-snapshot'){const db=await ensureLocalFromSupabase(workspaceKey);if(!sb.supabaseEnabled())return sendJson(res,200,{synced:false,reason:'Supabase not configured'});const synced=await sb.syncWorkspaceToSupabase(workspaceKey,db);return sendJson(res,200,{synced});}
   if(req.method==='POST'&&pathname==='/api/recovery/restore'){const b=await readJson(req);const current=readLocal(workspaceKey);writeRecoverySnapshot(workspaceKey,current,'Before restoring an older version',true);const restored=readRecoverySnapshot(workspaceKey,b.snapshotId);writeLocal(workspaceKey,restored);triggerSupabaseSync(workspaceKey,restored);const c=ctx(restored),user=c.standaloneUser();return sendJson(res,200,{restored:true,state:stateForUser(restored,user,workspaceKey)});}
