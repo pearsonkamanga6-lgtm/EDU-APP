@@ -10,6 +10,48 @@
 <title>EduSend</title>
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="stylesheet" href="/styles.css?v=3.1.22">
+<script>
+(() => {
+  const diag = window.__EDUSEND_DIAG__ = { failures: [], lastError: null, startedAt: Date.now() };
+  function netInfo() {
+    const c = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+    return c ? `${c.effectiveType || '?'} / ${c.downlink ?? '?'}Mbps / rtt ${c.rtt ?? '?'}ms` : 'unknown';
+  }
+  function pushFailure(entry) {
+    entry.at = new Date().toISOString();
+    entry.online = navigator.onLine;
+    entry.net = netInfo();
+    diag.lastError = entry;
+    diag.failures.push(entry);
+    if (diag.failures.length > 10) diag.failures.shift();
+  }
+  const origFetch = window.fetch;
+  if (typeof origFetch === 'function') {
+    window.fetch = function(input, init) {
+      const target = typeof input === 'string' ? input : (input && input.url ? input.url : String(input));
+      const t0 = Date.now();
+      return origFetch.apply(this, arguments).then(res => {
+        if (!res.ok && !target.includes('/api/client-error')) {
+          pushFailure({ kind: 'http', target, status: res.status, reason: res.statusText || ('HTTP ' + res.status), ms: Date.now() - t0 });
+        }
+        return res;
+      }, err => {
+        if (!target.includes('/api/client-error')) {
+          pushFailure({ kind: 'fetch', target, status: null, reason: (err && err.name ? err.name + ': ' : '') + (err && err.message ? err.message : String(err)), ms: Date.now() - t0 });
+        }
+        throw err;
+      });
+    };
+  }
+  window.addEventListener('error', e => {
+    pushFailure({ kind: 'js-error', target: e.filename || location.href, status: null, reason: (e.message || 'Script error') + (e.lineno ? ' (L' + e.lineno + ')' : ''), ms: Date.now() - diag.startedAt });
+  });
+  window.addEventListener('unhandledrejection', e => {
+    const r = e.reason;
+    pushFailure({ kind: 'promise', target: 'runtime', status: null, reason: r && r.message ? r.message : String(r), ms: Date.now() - diag.startedAt });
+  });
+})();
+</script>
 </head>
 <body>
 <div id="app">
@@ -32,6 +74,62 @@
   const K = 'edusend_asset_version';
   const RKEY = 'edusend_reloaded_v';
 
+  function buildDiagText() {
+    const diag = window.__EDUSEND_DIAG__ || { failures: [] };
+    const last = diag.lastError || diag.failures[diag.failures.length - 1] || null;
+    const c = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+    const net = c ? `${c.effectiveType || '?'} / ${c.downlink ?? '?'}Mbps / rtt ${c.rtt ?? '?'}ms` : 'unknown';
+    const lines = [
+      `App: EduSend v${V}`,
+      `URL: ${location.href}`,
+      `Online: ${navigator.onLine} | Net: ${net}`,
+      `Phone clock: ${new Date().toISOString()}`,
+      `Browser: ${(navigator.userAgent || '').slice(0, 140)}`
+    ];
+    if (last) {
+      lines.push(`Failed (${last.kind}): ${last.target}`);
+      lines.push(`Reason: ${last.reason}${last.status ? ' (HTTP ' + last.status + ')' : ''} after ${last.ms}ms`);
+      lines.push(`Total failures: ${diag.failures.length}`);
+    } else {
+      lines.push('Failed: no fetch/JS error captured yet');
+    }
+    return lines.join('\n');
+  }
+
+  function injectDiagBox(container) {
+    if (!container || container.querySelector('#edusend-diag-wrap')) return;
+    const text = buildDiagText();
+    const wrap = document.createElement('div');
+    wrap.id = 'edusend-diag-wrap';
+    wrap.style.cssText = 'margin-top:12px;text-align:left;';
+    const pre = document.createElement('pre');
+    pre.style.cssText = 'white-space:pre-wrap;word-break:break-word;background:#f1f5f9;color:#0f172a;border:1px solid #cbd5e1;border-radius:10px;padding:10px;font-size:11px;line-height:1.45;margin:0 0 8px;';
+    pre.textContent = text;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.textContent = 'Copy error details';
+    btn.style.cssText = 'width:100%;background:#e2e8f0;color:#0f172a;border:0;border-radius:10px;padding:9px 12px;font-size:12.5px;font-weight:700;cursor:pointer;';
+    btn.onclick = async () => {
+      try { await navigator.clipboard.writeText(text); btn.textContent = 'Copied! Send on WhatsApp'; }
+      catch (_) { btn.textContent = 'Take a screenshot instead'; }
+    };
+    wrap.appendChild(pre);
+    wrap.appendChild(btn);
+    container.appendChild(wrap);
+  }
+
+  const appEl = document.getElementById('app');
+  if (appEl && typeof MutationObserver !== 'undefined') {
+    const obs = new MutationObserver(() => {
+      const txt = (appEl.innerText || '');
+      if (txt.includes('could not open')) {
+        const card = appEl.querySelector('.auth-card') || appEl;
+        injectDiagBox(card);
+      }
+    });
+    obs.observe(appEl, { childList: true, subtree: true });
+  }
+
   async function clearAppCachesAndWorkers() {
     if ('serviceWorker' in navigator) {
       const regs = await navigator.serviceWorker.getRegistrations();
@@ -53,6 +151,7 @@
     if (status) status.textContent = 'Still connecting…';
     if (note && msg) note.textContent = msg;
     if (actions) actions.style.display = 'block';
+    injectDiagBox(actions || boot);
     if (btn && !btn.dataset.bound) {
       btn.dataset.bound = '1';
       btn.onclick = async () => {
@@ -68,7 +167,7 @@
     }
   }
 
-  // Show a friendly retry/update button if the server is taking longer than 12s to wake up
+  // Show a friendly retry/update button + diagnostics if the server is taking longer than 12s
   setTimeout(() => {
     if (document.getElementById('edusend-boot')) {
       showRetryPrompt('The server is waking up or your connection is slow. Tap below to update cleanly without losing any saved marks.');
